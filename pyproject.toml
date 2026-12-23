@@ -1,0 +1,57 @@
+[build-system]
+requires = ["hatchling>=1.24"]
+build-backend = "hatchling.build"
+
+[project]
+name = "sam3-find"
+dynamic = ["version"]
+description = "Draft YOLO labels from SAM3 text prompts"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "sam3",
+    "torch==2.15.0",
+    "torchvision==0.29.2",
+    "numpy>=1.26,<2",
+    "setuptools<81",
+    "einops",
+    "pycocotools",
+    "psutil",
+    "Pillow>=10.1",
+    "PyYAML>=6",
+]
+
+[project.scripts]
+sam3-find = "sam3_find.cli:main"
+
+[dependency-groups]
+dev = ["mypy>=1.11", "pytest>=8", "ruff>=0.9"]
+
+[tool.hatch.version]
+path = "src/sam3_find/__init__.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/sam3_find"]
+
+[tool.uv.sources]
+sam3 = { git = "https://github.com/facebookresearch/sam3.git", rev = "31cb7e624e4fe95301b1be1d4e809111593d2e45" }
+torch = { index = "pytorch-cu132" }
+torchvision = { index = "pytorch-cu132" }
+
+[[tool.uv.index]]
+name = "pytorch-cu132"
+url = "https://download.pytorch.org/whl/cu132"
+explicit = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.mypy]
+files = ["src/sam3_find"]
+ignore_missing_imports = true
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
