@@ -42,7 +42,8 @@ def test_claim_classes_allows_class_named_other(project):
     [
         "train: images\nval: images\nnames: [pothole, manhole cover]\n# keep comment\n",
         "path: .\nnames:\n  0: pothole\n  1: manhole cover\n",
-        "base: &base {0: pothole, 1: manhole}\nnames: {<<: *base, 1: manhole cover}\n",
+        "base: &base [pothole, manhole cover]\nnames: *base\n",
+        '"<<": defaults\nnames: [pothole, manhole cover]\n',
     ],
 )
 def test_claim_classes_accepts_list_or_mapping_without_rewriting(project, content):
@@ -64,7 +65,7 @@ def test_claim_classes_accepts_list_or_mapping_without_rewriting(project, conten
         ("[]\n", ["pothole"]),
         ("names: pothole\n", ["pothole"]),
         ("names: {0: pothole, false: pothole}\n", ["pothole"]),
-        ("names: {0: pothole, 0: manhole}\n", ["pothole"]),
+        ("names: {0: pothole, 0: manhole}\n", ["manhole"]),
         ("names: {0: pothole, 0.0: manhole}\n", ["pothole"]),
         ("names: {0: pothole, 1: drain, true: manhole}\n", ["pothole", "manhole"]),
         ("names: {[0]: pothole}\n", ["pothole"]),
@@ -73,7 +74,7 @@ def test_claim_classes_accepts_list_or_mapping_without_rewriting(project, conten
         ("train: a\ntrain: b\nnames: [pothole]\n", ["pothole"]),
         ('names: {0: ""}\n', ["pothole"]),
         ("names: {0: 5}\n", ["pothole"]),
-        ("base: &b {0: pothole, 0: manhole}\nnames: *b\n", ["pothole"]),
+        ("base: &b {0: pothole, 0: manhole}\nnames: *b\n", ["manhole"]),
         ("&r\n<<: *r\n", ["pothole"]),
     ],
 )
@@ -83,6 +84,22 @@ def test_claim_classes_rejects_mismatched_or_bad_data_yaml_without_rewriting(pro
     with pytest.raises(ValueError, match="data.yaml") as exc:
         claim_classes(project, objects)
     assert "\n" not in str(exc.value)
+    assert project.data_yaml.read_bytes() == before
+
+
+@pytest.mark.parametrize(
+    "content, objects",
+    [
+        ("names: {0: pothole, 0: manhole}\n", ["manhole"]),
+        ("base: &b {0: pothole, 0: manhole}\nnames: *b\n", ["manhole"]),
+    ],
+)
+def test_claim_classes_reports_duplicate_integer_id_reason(project, content, objects):
+    project.data_yaml.write_text(content, encoding="utf-8")
+    before = project.data_yaml.read_bytes()
+    with pytest.raises(ValueError, match="duplicate key") as exc:
+        claim_classes(project, objects)
+    assert "data.yaml" in str(exc.value)
     assert project.data_yaml.read_bytes() == before
 
 

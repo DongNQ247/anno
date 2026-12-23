@@ -195,3 +195,33 @@ def test_recovery_missing_checkpoint(project, monkeypatch, capsys, tmp_path):
     monkeypatch.setenv("SAM3_CHECKPOINT", str(ckpt))
     assert cli.main(["pothole"]) == 0
     assert (project.labels / "a.txt").exists()
+
+
+@pytest.mark.parametrize(
+    "content, objects",
+    [
+        ("<<: {names: [drain], names: [pothole]}\n", ["pothole"]),
+        ("names: {<<: {0: drain}, <<: {0: pothole}}\n", ["pothole"]),
+        ("names: {<<: {0: drain}, <<: {0: pothole}}\n", ["drain"]),
+        ("base: &b {names: [drain]}\nmid: &m {<<: *b, names: [pothole]}\n<<: *m\n", ["pothole"]),
+        ("names: {<<: {0: drain}, false: pothole}\n", ["pothole"]),
+        ("names: {<<: {0: drain}, 0.0: pothole}\n", ["pothole"]),
+    ],
+)
+def test_cli_rejects_yaml_merge_keys_without_writing(project, monkeypatch, capsys, tmp_path, content, objects):
+    square_image(project.images / "a.png")
+    project.data_yaml.write_text(content, encoding="utf-8")
+    before = project.data_yaml.read_bytes()
+    ckpt = tmp_path / "sam3.pt"
+    ckpt.write_bytes(b"x")
+    sam = FakeSam(finds_square)
+    monkeypatch.chdir(project.root)
+    monkeypatch.setattr("sam3_find.detect.Sam3", lambda checkpoint: sam)
+
+    assert cli.main([*objects, "--checkpoint", str(ckpt)]) == 1
+    lines = capsys.readouterr().err.strip().splitlines()
+    assert len(lines) == 1
+    assert "datasets/data.yaml" in lines[0] and "<<" in lines[0] and "write the values out" in lines[0]
+    assert sam.loads == 0
+    assert not list(project.labels.glob("*.txt"))
+    assert project.data_yaml.read_bytes() == before
