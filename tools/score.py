@@ -54,20 +54,6 @@ def match_boxes(preds: list[Det], truth: list[Box], ignore: list[Box]) -> list[t
     return rows
 
 
-def score(
-    preds: dict[str, list[Det]], truth: dict[str, list[Box]], ignore: dict[str, list[Box]]
-) -> tuple[int, int, int]:
-    """(true positives, false positives, objects); a miss on an ignored region is not counted."""
-    tp = fp = 0
-    for name, dets in preds.items():
-        for kind, _ in match_boxes(dets, truth.get(name, []), ignore.get(name, [])):
-            if kind == "tp":
-                tp += 1
-            elif kind == "fp":
-                fp += 1
-    return tp, fp, sum(map(len, truth.values()))
-
-
 def resolve_classes(
     project: Path, truth: Path, ignore: list[str]
 ) -> tuple[dict[int, str], dict[int, str], dict[int, int], set[int]]:

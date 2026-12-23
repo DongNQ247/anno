@@ -1,8 +1,10 @@
+import html
 import importlib.util
 import re
 import subprocess
 import sys
 from pathlib import Path
+from urllib.parse import unquote
 
 import pytest
 from PIL import Image
@@ -143,3 +145,37 @@ def test_visualize_totals_match_score_and_has_no_fixed_paths(tmp_path):
     # Relative link to the original image resolves.
     hrefs = re.findall(r'class="full" href="([^"]+)"', page)
     assert len(hrefs) == 2 and all((out_dir / h).resolve().is_file() for h in hrefs)
+
+
+def test_visualize_quotes_special_filenames_in_urls(tmp_path):
+    proj = tmp_path / "proj"
+    truth = tmp_path / "truth"
+    out_dir = tmp_path / "viz"
+    for folder in (proj / "datasets/images", proj / "datasets/labels", truth / "labels"):
+        folder.mkdir(parents=True)
+    (proj / "datasets/data.yaml").write_text("names: [pothole]\n", encoding="utf-8")
+    (truth / "data.yaml").write_text("names: [pothole]\n", encoding="utf-8")
+    names = ("road #1.jpg", "a b%c.jpg")
+    for name in names:
+        Image.new("RGB", (200, 100), "gray").save(proj / "datasets/images" / name)
+        stem = Path(name).stem
+        (truth / "labels" / f"{stem}.txt").write_text("0 0.5 0.5 0.2 0.4\n", encoding="utf-8")
+        (proj / "datasets/labels" / f"{stem}.txt").write_text("0 0.5 0.5 0.2 0.4\n", encoding="utf-8")
+
+    proc = subprocess.run(
+        [sys.executable, str(TOOLS / "visualize.py"), str(proj), str(truth), str(out_dir)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr
+
+    page = (out_dir / "index.html").read_text(encoding="utf-8")
+    urls = re.findall(r'(?:src|href)="([^"]+)"', page)
+    assert len(urls) == 6  # 2 full originals + 2 resized images + 2 crops
+    for raw_url in urls:
+        decoded = unquote(html.unescape(raw_url))
+        assert "#" not in raw_url and " " not in raw_url
+        assert (out_dir / decoded).resolve().is_file(), f"broken URL {raw_url!r} -> {decoded!r}"
+    assert "road%20%231.jpg" in page
+    assert "a%20b%25c.jpg" in page

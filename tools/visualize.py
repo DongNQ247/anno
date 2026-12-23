@@ -6,6 +6,7 @@ import json
 import os
 import sys
 from pathlib import Path
+from urllib.parse import quote
 
 import score
 
@@ -53,6 +54,10 @@ $('select').forEach(s=>s.onchange=()=>{show();scrollTo(0,0)});show();
 def _rect(box: Box | list[float], kind: str) -> str:
     x0, y0, x1, y1 = box
     return f'<rect class="{kind}" x="{x0:.4f}" y="{y0:.4f}" width="{x1 - x0:.4f}" height="{y1 - y0:.4f}"/>'
+
+
+def _url(path_str: str) -> str:
+    return html.escape(quote(path_str, safe="/"), quote=True)
 
 
 def _raw_entries(project: Path, image_name: str) -> list[tuple[float, Box, str]]:
@@ -137,16 +142,17 @@ def build(project: Path, truth: Path, out: Path, ignore: list[str] | None = None
             if source:
                 text += f"<br>{html.escape(source)}"
             crops += (
-                f'<figure class="{kind}"><div><img loading="lazy" src="crop/{safe_stem}_{i}.jpg" alt="">'
+                f'<figure class="{kind}"><div><img loading="lazy" src="{_url(f"crop/{stem}_{i}.jpg")}" alt="">'
                 f'<svg viewBox="0 0 1 1">{_rect(rel, kind)}</svg></div><figcaption>{text}</figcaption></figure>'
             )
-        href = html.escape(os.path.relpath(image_path, out), quote=True)
+        href = _url(os.path.relpath(image_path, out).replace(os.sep, "/"))
+        img_src = _url(f"img/{stem}.jpg")
         arts.append(
             f'<article id="{safe_stem}" data-any="{len(rows)}" '
             + " ".join(f'data-{k}="{n[k]}"' for k in NAME)
             + f"><h2>{safe_stem}<span>{html.escape(note)}</span></h2>"
             + f'<a class="full" href="{href}" target="_blank" title="Mở ảnh gốc">'
-            + f'<img loading="lazy" width="{w}" height="{h}" style="height:auto" src="img/{safe_stem}.jpg" '
+            + f'<img loading="lazy" width="{w}" height="{h}" style="height:auto" src="{img_src}" '
             + f'alt="{safe_stem}">'
             + f'<svg viewBox="0 0 {w} {h}">{"".join(_rect(r[1], r[0]) for r in rows)}</svg></a>'
             + f'<div class="crops">{crops}</div></article>'
