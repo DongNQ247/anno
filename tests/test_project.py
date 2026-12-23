@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 
 import pytest
@@ -41,6 +42,7 @@ def test_claim_classes_allows_class_named_other(project):
     [
         "train: images\nval: images\nnames: [pothole, manhole cover]\n# keep comment\n",
         "path: .\nnames:\n  0: pothole\n  1: manhole cover\n",
+        "base: &base {0: pothole, 1: manhole}\nnames: {<<: *base, 1: manhole cover}\n",
     ],
 )
 def test_claim_classes_accepts_list_or_mapping_without_rewriting(project, content):
@@ -61,9 +63,14 @@ def test_claim_classes_accepts_list_or_mapping_without_rewriting(project, conten
         ("names: [\n", ["pothole"]),
         ("[]\n", ["pothole"]),
         ("names: pothole\n", ["pothole"]),
-        ("names: {0: pothole, false: manhole}\n", ["pothole", "manhole"]),
+        ("names: {0: pothole, false: pothole}\n", ["pothole"]),
         ("names: {0: pothole, 0: manhole}\n", ["pothole"]),
         ("names: {0: pothole, 0.0: manhole}\n", ["pothole"]),
+        ("names: {0: pothole, 1: drain, true: manhole}\n", ["pothole", "manhole"]),
+        ("names: {[0]: pothole}\n", ["pothole"]),
+        ("names: [drain]\nnames: [pothole]\n", ["pothole"]),
+        ("names: [pothole]\nnames: [drain]\n", ["drain"]),
+        ("train: a\ntrain: b\nnames: [pothole]\n", ["pothole"]),
         ('names: {0: ""}\n', ["pothole"]),
         ("names: {0: 5}\n", ["pothole"]),
         ("base: &b {0: pothole, 0: manhole}\nnames: *b\n", ["pothole"]),
@@ -102,6 +109,18 @@ def test_claim_classes_refuses_missing_data_yaml_when_labels_exist(project):
     with pytest.raises(ValueError, match="data.yaml"):
         claim_classes(project, ["pothole"])
     assert not project.data_yaml.exists()
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root bypasses directory mode 0300")
+def test_claim_classes_refuses_unlistable_labels_dir(project):
+    (project.labels / "a.txt").write_text("1 0.5 0.5 0.2 0.2\n", encoding="utf-8")
+    project.labels.chmod(0o300)
+    try:
+        with pytest.raises(PermissionError):
+            claim_classes(project, ["pothole"])
+        assert not project.data_yaml.exists()
+    finally:
+        project.labels.chmod(0o755)
 
 
 def test_checkpoint_path_prefers_flag_and_expands_tilde(monkeypatch):
