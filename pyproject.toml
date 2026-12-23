@@ -46,7 +46,7 @@ explicit = true
 testpaths = ["tests"]
 
 [tool.mypy]
-files = ["src/sam3_find"]
+files = ["src/sam3_find", "tools"]
 ignore_missing_imports = true
 
 [tool.ruff]
