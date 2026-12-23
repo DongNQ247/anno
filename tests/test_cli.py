@@ -165,16 +165,24 @@ def test_check_command_output_and_exit_code(project, monkeypatch, capsys, tmp_pa
     assert "[ok] gpu:" in out and "[ok] checkpoint:" in out and "[ok] images:" in out
 
 
-def test_recovery_other_order(project, monkeypatch, capsys, tmp_path):
+@pytest.mark.parametrize(
+    "stored, given",
+    [
+        ("manhole cover", "manhole cover"),
+        ("manhole  cover", "manhole cover"),
+    ],
+)
+def test_recovery_other_order(project, monkeypatch, capsys, tmp_path, stored, given):
     square_image(project.images / "a.png")
-    project.data_yaml.write_text("names: [pothole, manhole cover]\n", encoding="utf-8")
+    project.data_yaml.write_text(f"names: [pothole, '{stored}']\n", encoding="utf-8")
     ckpt = tmp_path / "sam3.pt"
     ckpt.write_bytes(b"x")
     monkeypatch.chdir(project.root)
     monkeypatch.setattr("sam3_find.detect.Sam3", lambda checkpoint: FakeSam(finds_square))
 
-    assert cli.main(["manhole cover", "pothole", "--checkpoint", str(ckpt)]) == 1
+    assert cli.main([given, "pothole", "--checkpoint", str(ckpt)]) == 1
     err = capsys.readouterr().err
+    assert stored in err and given in err
     match = re.search(r"run (sam3-find .+?) or use a new project folder", err)
     assert match is not None, f"no recovery command in: {err}"
     argv = shlex.split(match.group(1))[1:]

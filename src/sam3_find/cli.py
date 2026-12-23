@@ -39,7 +39,7 @@ def _old_command_message(objects: list[str]) -> str:
 
 
 def _error(message: str) -> int:
-    print(f"error: {' '.join(message.split())}", file=sys.stderr)
+    print(f"error: {message}", file=sys.stderr)
     return 1
 
 
