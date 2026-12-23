@@ -148,6 +148,21 @@ def test_run_drops_overlapping_box_of_another_class(dataset):
     assert len(lines) == 1 and lines[0].startswith("0 ")
 
 
+def test_label_writes_exact_class_ids_for_multiple_classes(dataset):
+    def two_classes(image, phrase):
+        if image.size != (1000, 500):
+            return []
+        if phrase == "pothole":
+            return [(0.7, (100.0, 100.0, 200.0, 200.0))]
+        return [(0.9, (500.0, 200.0, 600.0, 300.0))]
+
+    assert run.label(dataset, FakeSam(two_classes), ["pothole", "manhole"]) == 0
+    assert label_of(dataset, "a.png").read_text(encoding="utf-8").splitlines() == [
+        "1 0.550000 0.500000 0.100000 0.200000",
+        "0 0.150000 0.300000 0.100000 0.200000",
+    ]
+
+
 def test_find_objects_matches_anno_sam3_order_and_filtering(dataset):
     def answer(image, phrase):
         if image.size != (1000, 500):

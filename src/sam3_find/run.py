@@ -45,7 +45,15 @@ def _each(
     start = time.monotonic()
     print("Classes: " + ", ".join(f"{i} = {name}" for i, name in enumerate(objects)), flush=True)
     if paths:
-        sam.load()
+        try:
+            sam.load()
+        except Exception as e:
+            detail = str(e) or (
+                "unexpected end of file (damaged file, such as sam3.pt)"
+                if isinstance(e, EOFError)
+                else type(e).__name__
+            )
+            raise RuntimeError(" ".join(detail.split())) from e
     failed: list[str] = []
     for n, path in enumerate(paths, 1):
         try:

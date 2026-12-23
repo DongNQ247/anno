@@ -38,6 +38,11 @@ def _old_command_message(objects: list[str]) -> str:
     return f"'{cmd}' is not needed; use: sam3-find OBJECT"
 
 
+def _error(message: str) -> int:
+    print(f"error: {' '.join(message.split())}", file=sys.stderr)
+    return 1
+
+
 def _run_check(p: Project, checkpoint: str | None) -> int:
     tags = {"ok": "[ok]", "warn": "[warn]", "fail": "[fail]"}
     results = check.check(p, checkpoint)
@@ -60,19 +65,25 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--check", action="store_true", help="check GPU, checkpoint and datasets/images")
     args = parser.parse_args(argv)
 
+    objects: list[str] = []
     if args.check:
         if args.objects or args.preview is not None:
             parser.error("--check does not take OBJECT or --preview")
     elif not args.objects:
         parser.error("give at least one OBJECT, or use --check")
-    elif args.objects[0] in OLD_COMMANDS:
-        parser.error(_old_command_message(args.objects))
+    else:
+        trimmed = [value.strip() for value in args.objects]
+        if trimmed[0] in OLD_COMMANDS:
+            parser.error(_old_command_message(trimmed))
+        try:
+            objects = parse_objects(trimmed)
+        except ValueError as e:
+            parser.error(str(e))
 
     p = Project(Path.cwd())
     try:
         if args.check:
             return _run_check(p, args.checkpoint)
-        objects = parse_objects(args.objects)
         if not p.images.is_dir():
             raise FileNotFoundError(f"missing datasets/images folder: {p.images}")
         ckpt = checkpoint_path(args.checkpoint)
@@ -83,12 +94,9 @@ def main(argv: list[str] | None = None) -> int:
     except KeyboardInterrupt:
         return 130
     except EOFError as e:
-        message = str(e) or "unexpected end of file (damaged file, such as sam3.pt)"
-        print(f"error: {message}", file=sys.stderr)
-        return 1
+        return _error(str(e) or "unexpected end of file (damaged file, such as sam3.pt)")
     except (OSError, ValueError, RuntimeError, KeyError, pickle.PickleError) as e:
-        print(f"error: {e}", file=sys.stderr)
-        return 1
+        return _error(str(e))
 
 
 if __name__ == "__main__":

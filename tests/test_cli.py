@@ -21,17 +21,20 @@ def finds_square(image, phrase):
     "argv, expected",
     [
         (["run", "pothole"], "sam3-find pothole"),
+        ([" run ", "pothole"], "sam3-find pothole"),
         (["preview", "2"], "--preview"),
         (["doctor"], "--check"),
         (["init"], "init"),
         (["compile"], "compile"),
     ],
 )
-def test_old_subcommands_exit_2_with_right_command(argv, expected, capsys):
+def test_old_subcommands_exit_2_with_right_command(argv, expected, project, monkeypatch, capsys):
+    monkeypatch.chdir(project.root)
     with pytest.raises(SystemExit) as exc:
         cli.main(argv)
     assert exc.value.code == 2
     assert expected in capsys.readouterr().err
+    assert not project.data_yaml.exists() and not list(project.labels.glob("*.txt"))
 
 
 def test_no_object_without_check_exits_2(capsys):
@@ -79,33 +82,57 @@ def test_missing_images_and_checkpoint_give_one_error_line_and_exit_1(tmp_path, 
     assert not (tmp_path / "datasets/data.yaml").exists()
 
 
-def test_objects_validated_before_sam3_loads(project, monkeypatch, capsys, tmp_path):
+@pytest.mark.parametrize(
+    "objects",
+    [
+        [""],
+        ["  "],
+        ["pothole", "  "],
+        ["pothole", "Pothole"],
+        [" pothole ", "POTHOLE"],
+    ],
+)
+def test_objects_validated_before_sam3_loads(project, monkeypatch, capsys, tmp_path, objects):
     square_image(project.images / "a.png")
     ckpt = tmp_path / "sam3.pt"
     ckpt.write_bytes(b"x")
     sam = FakeSam(finds_square)
     monkeypatch.chdir(project.root)
     monkeypatch.setattr("sam3_find.detect.Sam3", lambda checkpoint: sam)
-    assert cli.main(["pothole", "Pothole", "--checkpoint", str(ckpt)]) == 1
-    err = capsys.readouterr().err.strip().splitlines()
-    assert len(err) == 1 and err[0].startswith("error: ")
+    with pytest.raises(SystemExit) as exc:
+        cli.main([*objects, "--checkpoint", str(ckpt)])
+    assert exc.value.code == 2
     assert sam.loads == 0
+    assert not project.data_yaml.exists() and not list(project.labels.glob("*.txt"))
 
 
-def test_model_load_error_stops_with_one_line(project, monkeypatch, capsys, tmp_path):
+@pytest.mark.parametrize(
+    "error, expected",
+    [
+        (
+            ImportError("No module named 'sam3'\ninstall dependencies"),
+            "error: No module named 'sam3' install dependencies",
+        ),
+        (
+            RuntimeError("CUDA out of memory\nline 2\n  line 3"),
+            "error: CUDA out of memory line 2 line 3",
+        ),
+    ],
+)
+def test_model_load_error_stops_with_one_line(project, monkeypatch, capsys, tmp_path, error, expected):
     square_image(project.images / "a.png")
     ckpt = tmp_path / "sam3.pt"
     ckpt.write_bytes(b"x")
 
     class BrokenSam(FakeSam):
         def load(self):
-            raise RuntimeError("CUDA out of memory")
+            raise error
 
     monkeypatch.chdir(project.root)
     monkeypatch.setattr("sam3_find.detect.Sam3", lambda checkpoint: BrokenSam())
     assert cli.main(["pothole", "--checkpoint", str(ckpt)]) == 1
     lines = capsys.readouterr().err.strip().splitlines()
-    assert len(lines) == 1 and lines[0] == "error: CUDA out of memory"
+    assert lines == [expected]
     assert not list(project.labels.glob("*.txt"))
 
 
