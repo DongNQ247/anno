@@ -9,19 +9,30 @@ Người dùng cần kiểm tra lại label được tạo và bổ sung các đ
 Yêu cầu Python 3.12, GPU NVIDIA hỗ trợ CUDA và file checkpoint `sam3.pt`.
 
 ```bash
-uv sync
+uv tool install /duong-dan/toi/sam3-find
+```
+
+Khi mã nguồn có bản cập nhật, chạy lại với `--force`:
+
+```bash
+uv tool install --force /duong-dan/toi/sam3-find
 ```
 
 ## Bắt đầu nhanh
 
-Chạy trong thư mục dự án có sẵn ảnh trong `datasets/images/`.
+Chuyển vào thư mục dự án có sẵn ảnh trong `datasets/images/`.
 
 ```bash
 export SAM3_CHECKPOINT=/duong-dan/toi/sam3.pt
-uv run --frozen sam3-find --check
-uv run --frozen sam3-find pothole --preview 2
-uv run --frozen sam3-find pothole
-uv run --frozen sam3-find pothole "manhole cover"
+sam3-find --check
+sam3-find pothole --preview 2
+sam3-find pothole
+```
+
+Với một dự án mới cần nhiều class, truyền toàn bộ tên đối tượng ngay từ lần gán label đầu tiên:
+
+```bash
+sam3-find pothole "manhole cover"
 ```
 
 ## Cú pháp và tùy chọn
@@ -83,6 +94,6 @@ Hai dòng threshold tối ưu được chọn trên chính bộ ảnh kiểm tra
 Thư mục `tools/` có hai script so sánh label với tập chuẩn `TRUTH` (gồm `data.yaml` và `labels/`), ghép class theo tên:
 
 ```bash
-uv run --frozen python tools/score.py PROJECT TRUTH [--ignore NAME ...]
-uv run --frozen python tools/visualize.py PROJECT TRUTH OUT [--ignore NAME ...]
+uv run --project /duong-dan/toi/sam3-find python /duong-dan/toi/sam3-find/tools/score.py PROJECT TRUTH [--ignore NAME ...]
+uv run --project /duong-dan/toi/sam3-find python /duong-dan/toi/sam3-find/tools/visualize.py PROJECT TRUTH OUT [--ignore NAME ...]
 ```
