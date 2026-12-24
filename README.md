@@ -6,16 +6,19 @@ The labels are drafts. Review and correct them before you train a model.
 
 ## Install
 
-You need Python 3.12, an NVIDIA GPU with CUDA and the SAM3 checkpoint file, `sam3.pt`.
+You need:
+
+- Python 3.12, an NVIDIA GPU with CUDA, and [uv](https://docs.astral.sh/uv/)
+- the SAM3 checkpoint file, `sam3.pt`, from [facebook/sam3](https://huggingface.co/facebook/sam3) on Hugging Face, where you have to request access first
 
 ```bash
-uv tool install /path/to/anno
+uv tool install git+https://github.com/DongNQ247/anno.git
 ```
 
-To update after the source changes, run it again with `--force`:
+To update to the latest version, run it again with `--force`:
 
 ```bash
-uv tool install --force /path/to/anno
+uv tool install --force git+https://github.com/DongNQ247/anno.git
 ```
 
 ## Quick start
@@ -122,7 +125,10 @@ The machine was not in the same condition for both runs, so this does not show t
 
 Two scripts in `tools/` compare `datasets/labels` with a ground-truth folder, `TRUTH`, that holds `data.yaml` and `labels/`. Classes are matched by name. `score.py` prints the counts and F1. `visualize.py` writes a page to `OUT` that shows correct, wrong and missed boxes.
 
+The scripts are not part of the installed command, so clone the repo to use them:
+
 ```bash
+git clone https://github.com/DongNQ247/anno.git /path/to/anno
 uv run --project /path/to/anno python /path/to/anno/tools/score.py PROJECT TRUTH [--ignore NAME ...]
 uv run --project /path/to/anno python /path/to/anno/tools/visualize.py PROJECT TRUTH OUT [--ignore NAME ...]
 ```
