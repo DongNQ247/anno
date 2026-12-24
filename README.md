@@ -68,7 +68,7 @@ Tùy chọn chung:
 
 ## Kết quả đo và giới hạn
 
-Các số liệu bên dưới được đo trên box của chính SAM3. Chất lượng mask chưa được đo.
+Hai lần đo đầu dùng box của chính SAM3, lần thứ ba dùng box tạo từ mask bằng `anno box`. Chất lượng mask chưa được đo vì bộ dữ liệu chỉ có label dạng box.
 
 Lần đo đầu dùng 100 ảnh đường chưa dùng khi chọn cụm từ, gồm 94 ổ gà, IoU ≥ 0,5. Hai dòng đầu dùng threshold `0.4`.
 
@@ -88,7 +88,18 @@ Lần đo thứ hai dùng 100 ảnh mới (108 ổ gà, IoU ≥ 0,5) với một
 | `0.4` | 80 | 82 | 28 | 0,59 |
 | `0.5` | 72 | 41 | 36 | 0,65 |
 
-Cả hai lần đo chỉ đánh giá ổ gà. Trên RTX 3050 Laptop 4 GB (một cụm từ, ảnh khoảng 3680 × 2760 pixel), thời gian xử lý mỗi ảnh có trung vị 10 giây, trung bình 11,4 giây và tối đa 31 giây (chưa tính thời gian nạp model).
+Lần đo thứ ba chạy `anno mask` và `anno box` trên đúng 100 ảnh của lần thứ hai, threshold `0.5`. Kết quả có 143 mask, tương ứng đủ 143 box của SAM3; IoU giữa box tạo từ mask và box của SAM3 có trung vị 0,94, thấp nhất 0,79. Điểm không đổi: 72 đúng, 41 sai, 36 bỏ sót, F1 0,65.
+
+Cả ba lần đo chỉ đánh giá ổ gà.
+
+Thời gian xử lý mỗi ảnh trên RTX 3050 Laptop 4 GB, với một cụm từ và ảnh khoảng 3680 × 2760 pixel, chưa tính thời gian nạp model:
+
+| Lần đo | Trung vị | Trung bình | Tối đa |
+|---|---:|---:|---:|
+| Thứ hai (chỉ box) | 10 giây | 11,4 giây | 31 giây |
+| Thứ ba (mask) | 5,8 giây | 6,0 giây | 14 giây |
+
+Hai lần chạy không cùng điều kiện máy, nên bảng này không cho thấy tạo mask nhanh hơn chỉ tạo box.
 
 ## Công cụ đánh giá
 
