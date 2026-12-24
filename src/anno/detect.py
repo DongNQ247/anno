@@ -47,6 +47,49 @@ def polygon(mask: np.ndarray) -> tuple[Point, ...]:
     )
 
 
+def _processor_class() -> type:
+    import torch
+    from sam3.model.sam3_image_processor import Sam3Processor
+
+    class _LazyMaskProcessor(Sam3Processor):
+        @torch.inference_mode()
+        def _forward_grounding(self, state: dict) -> dict:
+            from sam3.model import box_ops
+
+            outputs = self.model.forward_grounding(
+                backbone_out=state["backbone_out"],
+                find_input=self.find_stage,
+                geometric_prompt=state["geometric_prompt"],
+                find_target=None,
+            )
+
+            out_bbox = outputs["pred_boxes"]
+            out_logits = outputs["pred_logits"]
+            out_masks = outputs["pred_masks"]
+            out_probs = out_logits.sigmoid()
+            presence_score = outputs["presence_logit_dec"].sigmoid().unsqueeze(1)
+            out_probs = (out_probs * presence_score).squeeze(-1)
+
+            keep = out_probs > self.confidence_threshold
+            out_probs = out_probs[keep]
+            out_masks = out_masks[keep]
+            out_bbox = out_bbox[keep]
+
+            boxes = box_ops.box_cxcywh_to_xyxy(out_bbox)
+
+            img_h = state["original_height"]
+            img_w = state["original_width"]
+            scale_fct = torch.tensor([img_w, img_h, img_w, img_h]).to(self.device)
+            boxes = boxes * scale_fct[None, :]
+
+            state["masks"] = out_masks
+            state["boxes"] = boxes
+            state["scores"] = out_probs
+            return state
+
+    return _LazyMaskProcessor
+
+
 class Sam3:
     def __init__(self, checkpoint: Path, device: str = "cuda"):
         self.checkpoint = Path(checkpoint)
@@ -63,7 +106,6 @@ class Sam3:
             return
         if not self.checkpoint.is_file():
             raise FileNotFoundError(f"SAM3 checkpoint not found: {self.checkpoint}")
-        from sam3.model.sam3_image_processor import Sam3Processor
         from sam3.model_builder import build_sam3_image_model
 
         try:
@@ -74,7 +116,7 @@ class Sam3:
             if isinstance(e, RuntimeError) and not str(e).startswith(("PytorchStreamReader failed", "unexpected EOF")):
                 raise
             raise RuntimeError(f"cannot read SAM3 checkpoint {self.checkpoint}: check the download") from e
-        self._processor = Sam3Processor(model, device=self.device, confidence_threshold=FLOOR)
+        self._processor = _processor_class()(model, device=self.device, confidence_threshold=FLOOR)
 
     def free_memory(self) -> None:
         gc.collect()
@@ -93,24 +135,34 @@ class Sam3:
             return cast("Sam3Processor", self._processor).set_image(image)
 
     def find(self, state: dict, phrase: str) -> list[Det]:
+        import torch
+
         processor = cast("Sam3Processor", self._processor)
         out: dict | None = None
         try:
             with self._autocast():
                 processor.reset_all_prompts(state)
                 out = processor.set_text_prompt(prompt=phrase, state=state)
-            scores = out["scores"].detach().float().cpu().tolist()
-            boxes = out["boxes"].detach().float().cpu().tolist()
-            dets: list[Det] = []
-            for score, box, raw_mask in zip(scores, boxes, out["masks"], strict=True):
-                try:
-                    cpu_mask = (raw_mask > 0.5).detach().cpu().numpy()
-                finally:
-                    del raw_mask
-                array = cpu_mask[0] if cpu_mask.ndim == 3 and cpu_mask.shape[0] == 1 else cpu_mask
-                x1, y1, x2, y2 = box
-                dets.append(Det(float(score), (float(x1), float(y1), float(x2), float(y2)), polygon(array)))
-            return dets
+                size = (state["original_height"], state["original_width"])
+                scores = out["scores"].detach().float().cpu().tolist()
+                boxes = out["boxes"].detach().float().cpu().tolist()
+                dets: list[Det] = []
+                for score, box, raw_mask in zip(scores, boxes, out["masks"], strict=True):
+                    full_mask = None
+                    try:
+                        full_mask = (
+                            torch.nn.functional.interpolate(
+                                raw_mask[None, None], size=size, mode="bilinear", align_corners=False
+                            ).sigmoid()
+                            > 0.5
+                        )
+                        cpu_mask = full_mask.detach().cpu().numpy()
+                    finally:
+                        del full_mask, raw_mask
+                    array = cpu_mask[0, 0]
+                    x1, y1, x2, y2 = box
+                    dets.append(Det(float(score), (float(x1), float(y1), float(x2), float(y2)), polygon(array)))
+                return dets
         finally:
             del out
             processor.reset_all_prompts(state)

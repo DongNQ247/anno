@@ -94,12 +94,15 @@ def test_polygon_falls_back_to_unsimplified_contour_when_approx_collapses(y0, y1
     }
 
 
-def test_sam3_find_converts_masks_on_cpu_clears_state_and_returns_plain_dets(tmp_path):
+def test_sam3_find_converts_masks_on_cpu_clears_state_and_returns_plain_dets(tmp_path, monkeypatch):
     cpu_calls = []
 
     class SpyTensor:
         def __init__(self, tensor):
             self._t = tensor
+
+        def sigmoid(self):
+            return SpyTensor(self._t.sigmoid())
 
         def __gt__(self, other):
             return SpyTensor(self._t > other)
@@ -111,15 +114,15 @@ def test_sam3_find_converts_masks_on_cpu_clears_state_and_returns_plain_dets(tmp
             cpu_calls.append(self._t.shape)
             return self._t.cpu()
 
-        def __len__(self):
-            return len(self._t)
+    real_interpolate = torch.nn.functional.interpolate
+    monkeypatch.setattr(
+        torch.nn.functional,
+        "interpolate",
+        lambda *args, **kwargs: SpyTensor(real_interpolate(*args, **kwargs)),
+    )
 
-        def __iter__(self):
-            for item in self._t:
-                yield SpyTensor(item)
-
-    mask_tensor = torch.zeros((2, 1, 60, 80), dtype=torch.bfloat16)
-    mask_tensor[0, 0, 10:30, 20:50] = 0.9
+    mask_tensor = torch.full((2, 60, 80), -10.0, dtype=torch.bfloat16)
+    mask_tensor[0, 10:30, 20:50] = 10.0
 
     class FakeProcessor:
         def __init__(self):
@@ -132,8 +135,7 @@ def test_sam3_find_converts_masks_on_cpu_clears_state_and_returns_plain_dets(tmp
 
         def set_text_prompt(self, prompt, state):
             assert prompt == "pothole"
-            state["masks_logits"] = SpyTensor(mask_tensor)
-            state["masks"] = SpyTensor(mask_tensor)
+            state["masks"] = mask_tensor
             state["boxes"] = torch.tensor([[20.0, 10.0, 50.0, 30.0], [1.0, 1.0, 5.0, 5.0]], dtype=torch.bfloat16)
             state["scores"] = torch.tensor([0.9, 0.7], dtype=torch.bfloat16)
             return state
@@ -141,7 +143,7 @@ def test_sam3_find_converts_masks_on_cpu_clears_state_and_returns_plain_dets(tmp
     sam = Sam3(tmp_path / "sam3.pt", device="cpu")
     processor = FakeProcessor()
     sam._processor = processor
-    state = {"backbone_out": {}}
+    state = {"backbone_out": {}, "original_height": 60, "original_width": 80}
     dets = sam.find(state, "pothole")
     assert len(cpu_calls) == 2
     assert processor.resets == 2
@@ -156,7 +158,7 @@ def test_sam3_find_converts_masks_on_cpu_clears_state_and_returns_plain_dets(tmp
 
 
 def test_sam3_find_clears_state_on_conversion_failure(tmp_path, monkeypatch):
-    mask_tensor = torch.zeros((1, 1, 10, 10), dtype=torch.float32)
+    mask_tensor = torch.full((1, 10, 10), -10.0, dtype=torch.float32)
 
     class FakeProcessor:
         def __init__(self):
@@ -168,7 +170,6 @@ def test_sam3_find_clears_state_on_conversion_failure(tmp_path, monkeypatch):
                 state.pop(key, None)
 
         def set_text_prompt(self, prompt, state):
-            state["masks_logits"] = mask_tensor
             state["masks"] = mask_tensor
             state["boxes"] = torch.tensor([[0.0, 0.0, 5.0, 5.0]], dtype=torch.float32)
             state["scores"] = torch.tensor([0.9], dtype=torch.float32)
@@ -181,7 +182,7 @@ def test_sam3_find_clears_state_on_conversion_failure(tmp_path, monkeypatch):
     sam = Sam3(tmp_path / "sam3.pt", device="cpu")
     processor = FakeProcessor()
     sam._processor = processor
-    state = {"backbone_out": {}}
+    state = {"backbone_out": {}, "original_height": 10, "original_width": 10}
     with pytest.raises(ValueError, match="bad mask"):
         sam.find(state, "pothole")
     assert processor.resets == 2
@@ -570,3 +571,129 @@ def test_sam3_free_memory_calls_gc_then_empty_cache(tmp_path, monkeypatch):
     monkeypatch.setattr(torch.cuda, "empty_cache", lambda: events.append("empty_cache"))
     Sam3(tmp_path / "sam3.pt", device="cpu").free_memory()
     assert events == ["gc", "empty_cache"]
+
+
+def _fake_sam3_model(dtype: torch.dtype, *, all_below_floor: bool = False):
+    net_h = net_w = 288
+    yy, xx = torch.meshgrid(
+        torch.arange(net_h, dtype=torch.float32),
+        torch.arange(net_w, dtype=torch.float32),
+        indexing="ij",
+    )
+    radii = torch.linspace(1.2, 9.0, 12)
+    masks = []
+    boxes = []
+    for i, r in enumerate(radii):
+        cx = 40.35 + (i % 4) * 65.0
+        cy = 55.25 + (i // 4) * 85.0
+        dist = torch.sqrt((xx - cx) ** 2 + (yy - cy) ** 2)
+        logits = ((r - dist) * 4.0).clamp(-15.0, 15.0)
+        masks.append(logits)
+        boxes.append([cx / net_w, cy / net_h, (2.0 * float(r)) / net_w, (2.0 * float(r)) / net_h])
+    if all_below_floor:
+        pred_logits = torch.full((1, 12, 1), -5.0, dtype=dtype)
+    else:
+        pred_logits = torch.tensor(
+            [[[-5.0], [-3.5], [-2.8], [-2.5], [-1.0], [-0.2], [0.0], [0.4], [0.8], [1.2], [2.0], [3.0]]],
+            dtype=dtype,
+        )
+    outputs = {
+        "pred_boxes": torch.tensor([boxes], dtype=dtype),
+        "pred_logits": pred_logits,
+        "pred_masks": torch.stack(masks).unsqueeze(0).to(dtype),
+        "presence_logit_dec": torch.tensor([[2.0]], dtype=dtype),
+    }
+
+    class FakeBackbone:
+        def forward_text(self, prompts, device):
+            return {}
+
+    class FakeModel:
+        backbone = FakeBackbone()
+
+        def _get_dummy_prompt(self):
+            return None
+
+        def forward_grounding(self, backbone_out, find_input, geometric_prompt, find_target=None):
+            return outputs
+
+    return FakeModel()
+
+
+@pytest.mark.parametrize("dtype", [torch.float32, torch.bfloat16])
+@pytest.mark.parametrize("tile_w, tile_h", [(2760, 2070), (1200, 1600)])
+def test_masks_match_sam3(tmp_path, dtype, tile_w, tile_h):
+    from sam3.model.sam3_image_processor import Sam3Processor
+
+    from anno.detect import FLOOR, _processor_class
+
+    model = _fake_sam3_model(dtype)
+    ref_processor = Sam3Processor(model, device="cpu", confidence_threshold=FLOOR)
+    sam = Sam3(tmp_path / "sam3.pt", device="cpu")
+    with sam._autocast():
+        ref_state = ref_processor.set_text_prompt(
+            prompt="pothole",
+            state={"backbone_out": {}, "original_height": tile_h, "original_width": tile_w},
+        )
+    expected = [
+        Det(float(score), (float(x1), float(y1), float(x2), float(y2)), polygon(mask[0].detach().cpu().numpy()))
+        for score, (x1, y1, x2, y2), mask in zip(
+            ref_state["scores"].detach().float().cpu().tolist(),
+            ref_state["boxes"].detach().float().cpu().tolist(),
+            ref_state["masks"],
+            strict=True,
+        )
+    ]
+    assert 0 < len(expected) < 12
+    assert any(det.polygon for det in expected)
+
+    sam._processor = _processor_class()(model, device="cpu", confidence_threshold=FLOOR)
+    actual = sam.find({"backbone_out": {}, "original_height": tile_h, "original_width": tile_w}, "pothole")
+    assert actual == expected
+
+
+def test_masks_stay_at_network_size(tmp_path, monkeypatch):
+    from anno.detect import FLOOR, _processor_class
+
+    model = _fake_sam3_model(torch.float32)
+    processor = _processor_class()(model, device="cpu", confidence_threshold=FLOOR)
+    out = processor.set_text_prompt(
+        prompt="pothole",
+        state={"backbone_out": {}, "original_height": 1200, "original_width": 1600},
+    )
+    expected_n = len(out["scores"])
+    assert expected_n > 0
+    assert "masks_logits" not in out
+    assert out["masks"].shape == (expected_n, 288, 288)
+
+    calls = []
+    real_interpolate = torch.nn.functional.interpolate
+
+    def spy_interpolate(inp, *args, size=None, **kwargs):
+        calls.append((tuple(inp.shape), size))
+        return real_interpolate(inp, *args, size=size, **kwargs)
+
+    monkeypatch.setattr(torch.nn.functional, "interpolate", spy_interpolate)
+    sam = Sam3(tmp_path / "sam3.pt", device="cpu")
+    sam._processor = processor
+    dets = sam.find({"backbone_out": {}, "original_height": 1200, "original_width": 1600}, "pothole")
+    assert len(dets) == expected_n
+    assert calls == [((1, 1, 288, 288), (1200, 1600))] * expected_n
+
+
+def test_no_detection_gives_empty_list(tmp_path, monkeypatch):
+    from anno.detect import FLOOR, _processor_class
+
+    model = _fake_sam3_model(torch.float32, all_below_floor=True)
+    calls = []
+    real_interpolate = torch.nn.functional.interpolate
+
+    def spy_interpolate(*args, **kwargs):
+        calls.append(args)
+        return real_interpolate(*args, **kwargs)
+
+    monkeypatch.setattr(torch.nn.functional, "interpolate", spy_interpolate)
+    sam = Sam3(tmp_path / "sam3.pt", device="cpu")
+    sam._processor = _processor_class()(model, device="cpu", confidence_threshold=FLOOR)
+    assert sam.find({"backbone_out": {}, "original_height": 1200, "original_width": 1600}, "pothole") == []
+    assert calls == []
