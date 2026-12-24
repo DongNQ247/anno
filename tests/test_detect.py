@@ -11,7 +11,7 @@ import torch
 from conftest import FakeSam
 from PIL import Image, JpegImagePlugin, PngImagePlugin, WebPImagePlugin
 
-from sam3_find.detect import Sam3, cache_file, image_size, load_image, raw, stamp, write_cache
+from anno.detect import Sam3, cache_file, image_size, load_image, raw, stamp, write_cache
 
 
 def test_raw_encodes_once_per_tile_and_caches(project, fake_sam, image_file):

@@ -6,8 +6,8 @@ If a test here fails, a change would silently disagree with files already in wor
 import hashlib
 import json
 
-from sam3_find import detect, geometry
-from sam3_find.geometry import is_cut, tiles
+from anno import detect, geometry
+from anno.geometry import is_cut, tiles
 
 
 def _sha(payload) -> str:

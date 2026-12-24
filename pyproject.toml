@@ -3,15 +3,16 @@ requires = ["hatchling>=1.24"]
 build-backend = "hatchling.build"
 
 [project]
-name = "sam3-find"
+name = "anno"
 dynamic = ["version"]
-description = "Draft YOLO labels from SAM3 text prompts"
+description = "Draft YOLO masks and labels from SAM3 text prompts"
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "sam3",
     "torch==2.15.0",
     "torchvision==0.29.2",
     "numpy>=1.26,<2",
+    "opencv-python-headless>=4.10,<4.12",
     "setuptools<81",
     "einops",
     "pycocotools",
@@ -21,16 +22,16 @@ dependencies = [
 ]
 
 [project.scripts]
-sam3-find = "sam3_find.cli:main"
+anno = "anno.cli:main"
 
 [dependency-groups]
 dev = ["mypy>=1.11", "pytest>=8", "ruff>=0.9"]
 
 [tool.hatch.version]
-path = "src/sam3_find/__init__.py"
+path = "src/anno/__init__.py"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/sam3_find"]
+packages = ["src/anno"]
 
 [tool.uv.sources]
 sam3 = { git = "https://github.com/facebookresearch/sam3.git", rev = "31cb7e624e4fe95301b1be1d4e809111593d2e45" }
@@ -46,7 +47,7 @@ explicit = true
 testpaths = ["tests"]
 
 [tool.mypy]
-files = ["src/sam3_find", "tools"]
+files = ["src/anno", "tools"]
 ignore_missing_imports = true
 
 [tool.ruff]

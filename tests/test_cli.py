@@ -1,10 +1,10 @@
-import re
-import shlex
+import shutil
 
 import pytest
 from conftest import FakeSam, square_image
 
-from sam3_find import check, cli
+from anno import check, cli
+from anno.project import Project
 
 
 @pytest.fixture(autouse=True)
@@ -17,49 +17,38 @@ def finds_square(image, phrase):
     return [(0.9, box)] if phrase == "pothole" and box else []
 
 
-@pytest.mark.parametrize(
-    "argv, expected",
-    [
-        (["run", "pothole"], "sam3-find pothole"),
-        ([" run ", "pothole"], "sam3-find pothole"),
-        (["preview", "2"], "--preview"),
-        (["doctor"], "--check"),
-        (["init"], "init"),
-        (["compile"], "compile"),
-    ],
-)
-def test_old_subcommands_exit_2_with_right_command(argv, expected, project, monkeypatch, capsys):
-    monkeypatch.chdir(project.root)
+def test_help_variants_print_same_guide_in_spec_order(capsys):
+    outputs = []
+    for argv in ([], ["help"], ["-h"], ["--help"]):
+        assert cli.main(argv) == 0
+        outputs.append(capsys.readouterr().out)
+    assert outputs[0] == outputs[1] == outputs[2] == outputs[3]
+    guide = outputs[0]
+    order = ["help", "init", "doctor", "preview", "mask", "box", "visual", "zip"]
+    positions = [guide.index(f"  anno {cmd}") for cmd in order]
+    assert positions == sorted(positions)
+    assert "--threshold" in guide and "--checkpoint" in guide
+    assert "--force" in guide and "--mask" in guide
+
+
+def test_unknown_command_exits_2(capsys):
     with pytest.raises(SystemExit) as exc:
-        cli.main(argv)
+        cli.main(["bogus"])
     assert exc.value.code == 2
-    assert expected in capsys.readouterr().err
-    assert not project.data_yaml.exists() and not list(project.labels.glob("*.txt"))
-
-
-def test_no_object_without_check_exits_2(capsys):
-    with pytest.raises(SystemExit) as exc:
-        cli.main([])
-    assert exc.value.code == 2
-    assert "OBJECT" in capsys.readouterr().err
-
-
-def test_check_rejects_objects_and_preview():
-    for argv in (["--check", "pothole"], ["--check", "--preview", "2"]):
-        with pytest.raises(SystemExit) as exc:
-            cli.main(argv)
-        assert exc.value.code == 2
+    assert "bogus" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize(
     "argv",
     [
-        ["pothole", "--preview", "0"],
-        ["pothole", "--preview", "-1"],
-        ["pothole", "--threshold", "0.05"],
-        ["pothole", "--threshold", "1.1"],
-        ["pothole", "--threshold", "x"],
-        ["pothole", "--threshold", "nan"],
+        ["preview", "0"],
+        ["preview", "-1"],
+        ["preview", "--threshold", "0.05"],
+        ["mask", "--threshold", "0.05"],
+        ["mask", "--threshold", "1.1"],
+        ["mask", "--threshold", "x"],
+        ["mask", "--threshold", "nan"],
+        ["mask", "--preview", "2"],
     ],
 )
 def test_invalid_option_values_exit_2(argv):
@@ -68,7 +57,29 @@ def test_invalid_option_values_exit_2(argv):
     assert exc.value.code == 2
 
 
+def test_init_then_doctor_and_mask_fail_with_example(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(check, "_default_cuda", lambda: (True, 8))
+    assert cli.main(["init"]) == 0
+    out = capsys.readouterr().out
+    assert "datasets/images" in out and "datasets/data.yaml" in out
+
+    # Second run changes nothing.
+    (tmp_path / "datasets/data.yaml").write_text("names: {}\n# custom\n", encoding="utf-8")
+    assert cli.main(["init"]) == 0
+    assert (tmp_path / "datasets/data.yaml").read_text(encoding="utf-8") == "names: {}\n# custom\n"
+
+    assert cli.main(["doctor"]) == 1
+    out = capsys.readouterr().out
+    assert "[fail] data.yaml:" in out and "datasets/data.yaml" in out and "pothole" in out
+
+    assert cli.main(["mask"]) == 1
+    err = capsys.readouterr().err
+    assert "datasets/data.yaml" in err and "pothole" in err
+
+
 def test_default_threshold_keeps_only_the_higher_scoring_box(project, monkeypatch, capsys, tmp_path):
+    project.data_yaml.write_text("names: [pothole]\n", encoding="utf-8")
     square_image(project.images / "a.png")
     ckpt = tmp_path / "sam3.pt"
     ckpt.write_bytes(b"x")
@@ -79,48 +90,26 @@ def test_default_threshold_keeps_only_the_higher_scoring_box(project, monkeypatc
         return [(0.45, (100, 100, 200, 200)), (0.55, (500, 200, 600, 300))]
 
     monkeypatch.chdir(project.root)
-    monkeypatch.setattr("sam3_find.detect.Sam3", lambda checkpoint: FakeSam(two_boxes))
-    assert cli.main(["pothole", "--checkpoint", str(ckpt)]) == 0
+    monkeypatch.setattr("anno.detect.Sam3", lambda checkpoint: FakeSam(two_boxes))
+    assert cli.main(["mask", "--checkpoint", str(ckpt)]) == 0
     assert (project.labels / "a.txt").read_text(encoding="utf-8") == "0 0.550000 0.500000 0.100000 0.200000\n"
     assert "Threshold: 0.50 (change with --threshold)" in capsys.readouterr().out
 
 
 def test_missing_images_and_checkpoint_give_one_error_line_and_exit_1(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
-    assert cli.main(["pothole"]) == 1
+    (tmp_path / "datasets").mkdir()
+    (tmp_path / "datasets/data.yaml").write_text("names: [pothole]\n", encoding="utf-8")
+    assert cli.main(["mask"]) == 1
     lines = capsys.readouterr().err.strip().splitlines()
     assert len(lines) == 1 and lines[0].startswith("error: ") and "datasets/images" in lines[0]
 
     (tmp_path / "datasets/images").mkdir(parents=True)
-    assert cli.main(["pothole"]) == 1
+    assert cli.main(["mask"]) == 1
     lines = capsys.readouterr().err.strip().splitlines()
     assert len(lines) == 1 and lines[0].startswith("error: ")
     assert "--checkpoint" in lines[0] and "SAM3_CHECKPOINT" in lines[0]
-    assert not (tmp_path / "datasets/data.yaml").exists()
-
-
-@pytest.mark.parametrize(
-    "objects",
-    [
-        [""],
-        ["  "],
-        ["pothole", "  "],
-        ["pothole", "Pothole"],
-        [" pothole ", "POTHOLE"],
-    ],
-)
-def test_objects_validated_before_sam3_loads(project, monkeypatch, capsys, tmp_path, objects):
-    square_image(project.images / "a.png")
-    ckpt = tmp_path / "sam3.pt"
-    ckpt.write_bytes(b"x")
-    sam = FakeSam(finds_square)
-    monkeypatch.chdir(project.root)
-    monkeypatch.setattr("sam3_find.detect.Sam3", lambda checkpoint: sam)
-    with pytest.raises(SystemExit) as exc:
-        cli.main([*objects, "--checkpoint", str(ckpt)])
-    assert exc.value.code == 2
-    assert sam.loads == 0
-    assert not project.data_yaml.exists() and not list(project.labels.glob("*.txt"))
+    assert not (tmp_path / "datasets/masks/classes.json").exists()
 
 
 @pytest.mark.parametrize(
@@ -137,6 +126,7 @@ def test_objects_validated_before_sam3_loads(project, monkeypatch, capsys, tmp_p
     ],
 )
 def test_model_load_error_stops_with_one_line(project, monkeypatch, capsys, tmp_path, error, expected):
+    project.data_yaml.write_text("names: [pothole]\n", encoding="utf-8")
     square_image(project.images / "a.png")
     ckpt = tmp_path / "sam3.pt"
     ckpt.write_bytes(b"x")
@@ -146,14 +136,15 @@ def test_model_load_error_stops_with_one_line(project, monkeypatch, capsys, tmp_
             raise error
 
     monkeypatch.chdir(project.root)
-    monkeypatch.setattr("sam3_find.detect.Sam3", lambda checkpoint: BrokenSam())
-    assert cli.main(["pothole", "--checkpoint", str(ckpt)]) == 1
+    monkeypatch.setattr("anno.detect.Sam3", lambda checkpoint: BrokenSam())
+    assert cli.main(["mask", "--checkpoint", str(ckpt)]) == 1
     lines = capsys.readouterr().err.strip().splitlines()
     assert lines == [expected]
     assert not list(project.labels.glob("*.txt"))
 
 
 def test_ctrl_c_exits_130(project, monkeypatch, tmp_path):
+    project.data_yaml.write_text("names: [pothole]\n", encoding="utf-8")
     square_image(project.images / "a.png")
     ckpt = tmp_path / "sam3.pt"
     ckpt.write_bytes(b"x")
@@ -163,77 +154,102 @@ def test_ctrl_c_exits_130(project, monkeypatch, tmp_path):
             raise KeyboardInterrupt()
 
     monkeypatch.chdir(project.root)
-    monkeypatch.setattr("sam3_find.detect.Sam3", lambda checkpoint: InterruptSam())
-    assert cli.main(["pothole", "--checkpoint", str(ckpt)]) == 130
+    monkeypatch.setattr("anno.detect.Sam3", lambda checkpoint: InterruptSam())
+    assert cli.main(["mask", "--checkpoint", str(ckpt)]) == 130
 
 
-def test_check_command_output_and_exit_code(project, monkeypatch, capsys, tmp_path):
+def test_doctor_command_output_and_exit_code(project, monkeypatch, capsys, tmp_path):
     monkeypatch.chdir(project.root)
     monkeypatch.setattr(check, "_default_cuda", lambda: (True, 8))
-    assert cli.main(["--check"]) == 1
+    assert cli.main(["doctor"]) == 1
     out = capsys.readouterr().out
-    assert "[ok] gpu:" in out and "[fail] checkpoint:" in out and "[warn] images:" in out
+    assert "[ok] gpu:" in out and "[fail] checkpoint:" in out and "[fail] data.yaml:" in out and "[warn] images:" in out
 
     ckpt = tmp_path / "sam3.pt"
     ckpt.write_bytes(b"x")
+    project.data_yaml.write_text("names: [pothole]\n", encoding="utf-8")
     square_image(project.images / "a.png")
-    assert cli.main(["--check", "--checkpoint", str(ckpt)]) == 0
+    assert cli.main(["doctor", "--checkpoint", str(ckpt)]) == 0
     out = capsys.readouterr().out
-    assert "[ok] gpu:" in out and "[ok] checkpoint:" in out and "[ok] images:" in out
+    assert "[ok] gpu:" in out and "[ok] checkpoint:" in out and "[ok] data.yaml:" in out and "[ok] images:" in out
 
 
-@pytest.mark.parametrize(
-    "stored, given",
-    [
-        ("manhole cover", "manhole cover"),
-        ("manhole  cover", "manhole cover"),
-    ],
-)
-def test_recovery_other_order(project, monkeypatch, capsys, tmp_path, stored, given):
+def test_mask_class_guard_recovery(project, monkeypatch, capsys, tmp_path):
     square_image(project.images / "a.png")
-    project.data_yaml.write_text(f"names: [pothole, '{stored}']\n", encoding="utf-8")
+    project.data_yaml.write_text("names: [pothole, manhole]\n", encoding="utf-8")
     ckpt = tmp_path / "sam3.pt"
     ckpt.write_bytes(b"x")
     monkeypatch.chdir(project.root)
-    monkeypatch.setattr("sam3_find.detect.Sam3", lambda checkpoint: FakeSam(finds_square))
+    monkeypatch.setattr("anno.detect.Sam3", lambda checkpoint: FakeSam(finds_square))
 
-    assert cli.main([given, "pothole", "--checkpoint", str(ckpt)]) == 1
+    assert cli.main(["mask", "--checkpoint", str(ckpt)]) == 0
+    project.data_yaml.write_text("names: [manhole, pothole]\n", encoding="utf-8")
+
+    # Fails without even passing checkpoint because check_classes runs before checkpoint_path.
+    assert cli.main(["mask"]) == 1
     err = capsys.readouterr().err
-    assert stored in err and given in err
-    match = re.search(r"run (sam3-find .+?) or use a new project folder", err)
-    assert match is not None, f"no recovery command in: {err}"
-    argv = shlex.split(match.group(1))[1:]
-    assert cli.main([*argv, "--checkpoint", str(ckpt)]) == 0
-    assert (project.labels / "a.txt").exists()
+    assert "pothole" in err and "manhole" in err
+    assert "restore datasets/data.yaml" in err
+    assert "move datasets/masks and datasets/labels away and run anno mask again" in err
+
+    # Recovery 1: restore data.yaml.
+    project.data_yaml.write_text("names: [pothole, manhole]\n", encoding="utf-8")
+    assert cli.main(["mask", "--checkpoint", str(ckpt)]) == 0
+
+    # Recovery 2: change data.yaml, move masks and labels away, run anno mask again.
+    project.data_yaml.write_text("names: [manhole, pothole]\n", encoding="utf-8")
+    backup = tmp_path / "backup"
+    backup.mkdir()
+    shutil.move(str(project.masks), str(backup / "masks"))
+    shutil.move(str(project.labels), str(backup / "labels"))
+    assert cli.main(["mask", "--checkpoint", str(ckpt)]) == 0
 
 
 def test_recovery_missing_checkpoint(project, monkeypatch, capsys, tmp_path):
+    project.data_yaml.write_text("names: [pothole]\n", encoding="utf-8")
     square_image(project.images / "a.png")
     ckpt = tmp_path / "sam3.pt"
     ckpt.write_bytes(b"x")
     monkeypatch.chdir(project.root)
-    monkeypatch.setattr("sam3_find.detect.Sam3", lambda checkpoint: FakeSam(finds_square))
+    monkeypatch.setattr("anno.detect.Sam3", lambda checkpoint: FakeSam(finds_square))
 
-    assert cli.main(["pothole"]) == 1
+    assert cli.main(["mask"]) == 1
     err = capsys.readouterr().err
     assert "set SAM3_CHECKPOINT" in err
     monkeypatch.setenv("SAM3_CHECKPOINT", str(ckpt))
-    assert cli.main(["pothole"]) == 0
+    assert cli.main(["mask"]) == 0
     assert (project.labels / "a.txt").exists()
 
 
+def test_preview_default_is_five_and_accepts_count(tmp_path, monkeypatch, tmp_path_factory):
+    p = Project(tmp_path)
+    p.images.mkdir(parents=True)
+    p.data_yaml.write_text("names: [pothole]\n", encoding="utf-8")
+    for i in range(6):
+        square_image(p.images / f"{i}.png")
+    ckpt = tmp_path_factory.mktemp("ckpt") / "sam3.pt"
+    ckpt.write_bytes(b"x")
+    monkeypatch.chdir(p.root)
+    monkeypatch.setattr("anno.detect.Sam3", lambda checkpoint: FakeSam(finds_square))
+
+    assert cli.main(["preview", "--checkpoint", str(ckpt)]) == 0
+    assert len(list(p.preview.iterdir())) == 5
+    assert not p.classes_json.exists()
+
+    assert cli.main(["preview", "2", "--checkpoint", str(ckpt)]) == 0
+
+
 @pytest.mark.parametrize(
-    "content, objects",
+    "content",
     [
-        ("<<: {names: [drain], names: [pothole]}\n", ["pothole"]),
-        ("names: {<<: {0: drain}, <<: {0: pothole}}\n", ["pothole"]),
-        ("names: {<<: {0: drain}, <<: {0: pothole}}\n", ["drain"]),
-        ("base: &b {names: [drain]}\nmid: &m {<<: *b, names: [pothole]}\n<<: *m\n", ["pothole"]),
-        ("names: {<<: {0: drain}, false: pothole}\n", ["pothole"]),
-        ("names: {<<: {0: drain}, 0.0: pothole}\n", ["pothole"]),
+        "<<: {names: [drain], names: [pothole]}\n",
+        "names: {<<: {0: drain}, <<: {0: pothole}}\n",
+        "base: &b {names: [drain]}\nmid: &m {<<: *b, names: [pothole]}\n<<: *m\n",
+        "names: {<<: {0: drain}, false: pothole}\n",
+        "names: {<<: {0: drain}, 0.0: pothole}\n",
     ],
 )
-def test_cli_rejects_yaml_merge_keys_without_writing(project, monkeypatch, capsys, tmp_path, content, objects):
+def test_cli_rejects_yaml_merge_keys_without_writing(project, monkeypatch, capsys, tmp_path, content):
     square_image(project.images / "a.png")
     project.data_yaml.write_text(content, encoding="utf-8")
     before = project.data_yaml.read_bytes()
@@ -241,9 +257,9 @@ def test_cli_rejects_yaml_merge_keys_without_writing(project, monkeypatch, capsy
     ckpt.write_bytes(b"x")
     sam = FakeSam(finds_square)
     monkeypatch.chdir(project.root)
-    monkeypatch.setattr("sam3_find.detect.Sam3", lambda checkpoint: sam)
+    monkeypatch.setattr("anno.detect.Sam3", lambda checkpoint: sam)
 
-    assert cli.main([*objects, "--checkpoint", str(ckpt)]) == 1
+    assert cli.main(["mask", "--checkpoint", str(ckpt)]) == 1
     lines = capsys.readouterr().err.strip().splitlines()
     assert len(lines) == 1
     assert "datasets/data.yaml" in lines[0] and "<<" in lines[0] and "write the values out" in lines[0]

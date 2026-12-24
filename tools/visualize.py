@@ -10,9 +10,9 @@ from urllib.parse import quote
 
 import score
 
-from sam3_find import files
-from sam3_find.detect import load_image
-from sam3_find.geometry import Box, iou
+from anno import files
+from anno.detect import load_image
+from anno.geometry import Box, iou
 
 NAME = {"tp": "đúng", "fp": "sai", "ign": "trùng bỏ qua", "miss": "bỏ sót"}
 

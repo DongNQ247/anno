@@ -1,11 +1,11 @@
-"""`--check`: verify GPU, checkpoint and datasets/images."""
+"""`doctor`: verify GPU, checkpoint, datasets/data.yaml and datasets/images."""
 
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Literal
 
-from sam3_find import files
-from sam3_find.project import Project, checkpoint_path
+from anno import files
+from anno.project import Project, checkpoint_path, read_objects
 
 Status = Literal["ok", "warn", "fail"]
 MIN_GIB = 4
@@ -47,6 +47,16 @@ def _checkpoint(_p: Project, checkpoint: str | None, _cuda: Callable[[], tuple[b
     return "fail", f"no file {path}"
 
 
+def _data_yaml(p: Project, _checkpoint: str | None, _cuda: Callable[[], tuple[bool, int]]) -> tuple[Status, str]:
+    try:
+        objects = read_objects(p)
+    except ValueError as e:
+        return "fail", str(e)
+    unit = "class" if len(objects) == 1 else "classes"
+    names = ", ".join(f"{i} = {name}" for i, name in enumerate(objects))
+    return "ok", f"{len(objects)} {unit}: {names}"
+
+
 def _images(p: Project, _checkpoint: str | None, _cuda: Callable[[], tuple[bool, int]]) -> tuple[Status, str]:
     if not p.images.is_dir():
         return "fail", "missing datasets/images folder"
@@ -54,7 +64,7 @@ def _images(p: Project, _checkpoint: str | None, _cuda: Callable[[], tuple[bool,
     return ("ok", f"{count} images") if count else ("warn", "no images in datasets/images yet")
 
 
-CHECKS = [("gpu", _gpu), ("checkpoint", _checkpoint), ("images", _images)]
+CHECKS = [("gpu", _gpu), ("checkpoint", _checkpoint), ("data.yaml", _data_yaml), ("images", _images)]
 
 
 def check(p: Project, checkpoint: str | None, cuda: Callable[[], tuple[bool, int]] | None = None) -> list[Check]:

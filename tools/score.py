@@ -5,10 +5,10 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from sam3_find import files
-from sam3_find.detect import load_image
-from sam3_find.geometry import Box, Det, iou
-from sam3_find.project import read_classes
+from anno import files
+from anno.detect import load_image
+from anno.geometry import Box, Det, iou
+from anno.project import read_classes
 
 
 def read_labels(path: Path, size: tuple[int, int], classes: dict[int, str]) -> list[tuple[int, Box]]:

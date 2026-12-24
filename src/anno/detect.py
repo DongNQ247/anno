@@ -8,9 +8,9 @@ from typing import TYPE_CHECKING, cast
 
 from PIL import Image, ImageOps
 
-from sam3_find import files
-from sam3_find.geometry import LAYOUTS, Det, is_cut, tiles
-from sam3_find.project import Project
+from anno import files
+from anno.geometry import LAYOUTS, Det, is_cut, tiles
+from anno.project import Project
 
 if TYPE_CHECKING:
     from sam3.model.sam3_image_processor import Sam3Processor

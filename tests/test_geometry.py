@@ -1,4 +1,4 @@
-from sam3_find.geometry import LAYOUTS, cross_class, iou, is_cut, merge, tiles
+from anno.geometry import LAYOUTS, cross_class, iou, is_cut, merge, tiles
 
 
 def test_tiles_cover_and_overlap():

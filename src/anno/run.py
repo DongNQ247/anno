@@ -8,10 +8,10 @@ from typing import cast
 
 from PIL import ImageDraw, ImageFont
 
-from sam3_find import files
-from sam3_find.detect import image_size, load_image, raw
-from sam3_find.geometry import Det, cross_class, merge
-from sam3_find.project import Project, claim_classes
+from anno import files
+from anno.detect import image_size, load_image, raw
+from anno.geometry import Det, cross_class, merge
+from anno.project import Project, claim_classes
 
 THRESHOLD = 0.5
 

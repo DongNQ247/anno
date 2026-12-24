@@ -2,7 +2,7 @@ import os
 
 import pytest
 
-from sam3_find import files
+from anno import files
 
 
 def test_write_replaces_and_creates_parents(tmp_path):

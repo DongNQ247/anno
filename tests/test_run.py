@@ -2,7 +2,7 @@ import pytest
 from conftest import FakeSam, square_image
 from PIL import Image
 
-from sam3_find import run
+from anno import run
 
 LINE = "0 0.125000 0.250000 0.050000 0.100000\n"
 
@@ -25,7 +25,8 @@ def dataset(project):
 
 
 def test_label_never_overwrites_and_writes_empty(dataset, capsys):
-    dataset.data_yaml.write_text("names: [pothole, manhole cover]\n", encoding="utf-8")
+    dataset.masks.mkdir(parents=True, exist_ok=True)
+    dataset.classes_json.write_text('["pothole", "manhole cover"]\n', encoding="utf-8")
     label_of(dataset, "a.png").write_text("keep\n", encoding="utf-8")
     assert run.label(dataset, FakeSam(finds_square), ["pothole", "manhole cover"], threshold=0.4) == 0
     assert label_of(dataset, "a.png").read_text(encoding="utf-8") == "keep\n"
@@ -43,7 +44,8 @@ def test_label_never_overwrites_and_writes_empty(dataset, capsys):
 
 
 def test_nothing_pending_does_not_load_sam(dataset):
-    dataset.data_yaml.write_text("names: [pothole]\n", encoding="utf-8")
+    dataset.masks.mkdir(parents=True, exist_ok=True)
+    dataset.classes_json.write_text('["pothole"]\n', encoding="utf-8")
     for name in ("a", "b", "c", "empty"):
         (dataset.labels / f"{name}.txt").write_text("", encoding="utf-8")
     sam = FakeSam(finds_square)
@@ -176,14 +178,14 @@ def test_find_objects_matches_anno_sam3_order_and_filtering(dataset):
 
 
 def test_run_does_not_decode_the_image_again(dataset, monkeypatch):
-    monkeypatch.setattr("sam3_find.run.load_image", lambda path: pytest.fail("decoded twice"))
+    monkeypatch.setattr("anno.run.load_image", lambda path: pytest.fail("decoded twice"))
     assert run.label(dataset, FakeSam(finds_square), ["pothole"]) == 0
     assert label_of(dataset, "a.png").read_text(encoding="utf-8") == LINE
 
     # When already cached, detect.load_image must not be called either.
     for path in dataset.labels.glob("*.txt"):
         path.unlink()
-    monkeypatch.setattr("sam3_find.detect.load_image", lambda path: pytest.fail("decoded when cached"))
+    monkeypatch.setattr("anno.detect.load_image", lambda path: pytest.fail("decoded when cached"))
     assert run.label(dataset, FakeSam(finds_square), ["pothole"]) == 0
 
 

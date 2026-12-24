@@ -1,7 +1,7 @@
 import pytest
 from PIL import Image, ImageDraw
 
-from sam3_find.project import Project
+from anno.project import Project
 
 
 @pytest.fixture
