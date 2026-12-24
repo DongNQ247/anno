@@ -68,6 +68,29 @@ def test_visual_malformed_mask_fails_only_that_image(project, capsys):
 def test_visual_refuses_class_guard_mismatch(project):
     claim_classes(project, ["pothole"])
     Image.new("RGB", (100, 100), "gray").save(project.images / "a.jpg")
+    project.masks.mkdir(parents=True, exist_ok=True)
     (project.masks / "a.txt").write_text("", encoding="utf-8")
     with pytest.raises(ValueError, match="classes.json"):
         visual.build(project, ["manhole"])
+
+
+def test_visual_refuses_txt_without_classes_json_and_recovery_works(project, tmp_path):
+    import shutil
+
+    Image.new("RGB", (100, 100), "gray").save(project.images / "a.jpg")
+    project.masks.mkdir(parents=True, exist_ok=True)
+    (project.masks / "a.txt").write_text("", encoding="utf-8")
+    with pytest.raises(ValueError, match="classes.json") as exc:
+        visual.build(project, ["pothole"])
+    msg = str(exc.value)
+    assert "datasets/masks" in msg and "stop any anno mask" in msg
+    assert not project.classes_json.exists()
+
+    backup = tmp_path / "old"
+    backup.mkdir()
+    shutil.move(str(project.masks), str(backup / "masks"))
+    shutil.move(str(project.labels), str(backup / "labels"))
+    claim_classes(project, ["pothole"])
+    (project.masks / "a.txt").write_text("", encoding="utf-8")
+    assert visual.build(project, ["pothole"]) == 0
+    assert (project.visual / "index.html").is_file()

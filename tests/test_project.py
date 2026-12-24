@@ -177,6 +177,7 @@ def test_class_guard_refuses_changes_and_shows_both_lists_and_recovery(project, 
     for name in (*stored, *current):
         assert name in msg
     assert "restore datasets/data.yaml" in msg
+    assert "stop any anno mask that is still running" in msg
     assert "move datasets/masks and datasets/labels away and run anno mask again" in msg
 
 
@@ -203,22 +204,23 @@ def test_class_guard_recovery_instructions_work(project, tmp_path):
 
 
 @pytest.mark.parametrize("has_masks, has_labels", [(True, False), (False, True), (True, True)])
-def test_claim_classes_refuses_txt_without_classes_json(project, has_masks, has_labels):
+@pytest.mark.parametrize("guard", [claim_classes, check_classes])
+def test_class_guard_refuses_txt_without_classes_json(project, has_masks, has_labels, guard):
     project.masks.mkdir(parents=True, exist_ok=True)
     if has_masks:
         (project.masks / "a.txt").write_text("", encoding="utf-8")
     if has_labels:
         (project.labels / "a.txt").write_text("", encoding="utf-8")
     with pytest.raises(ValueError, match="classes.json") as exc:
-        claim_classes(project, ["pothole"])
+        guard(project, ["pothole"])
     msg = str(exc.value)
     if has_masks:
         assert "datasets/masks" in msg
     if has_labels:
         assert "datasets/labels" in msg
+    assert "stop any anno mask that is still running" in msg
+    assert "move datasets/masks and datasets/labels away and run anno mask again" in msg
     assert not project.classes_json.exists()
-    # check_classes is check-only for box/visual/zip (E3)
-    check_classes(project, ["pothole"])
 
 
 @pytest.mark.parametrize("content", ["{bad json", '{"a": 1}', "[1, 2]"])

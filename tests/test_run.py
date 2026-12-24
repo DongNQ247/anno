@@ -241,6 +241,45 @@ def test_interrupted_mask_write_leaves_no_partial_file_and_resumes(dataset):
         assert mask_of(dataset, name).exists()
 
 
+def test_mask_stops_when_classes_replaced_mid_inference(dataset, tmp_path):
+    import shutil
+
+    calls = 0
+
+    def swap_during_first(image, phrase):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            backup = tmp_path / "old"
+            backup.mkdir()
+            shutil.move(str(dataset.masks), str(backup / "masks"))
+            shutil.move(str(dataset.labels), str(backup / "labels"))
+            dataset.masks.mkdir(parents=True)
+            dataset.classes_json.write_text('["manhole"]\n', encoding="utf-8")
+        return finds_square(image, phrase)
+
+    with pytest.raises(ValueError) as exc:
+        run.mask(dataset, FakeSam(swap_during_first), ["pothole"])
+    msg = str(exc.value)
+    assert "pothole" in msg and "manhole" in msg
+    assert "stop any anno mask that is still running" in msg
+    assert sorted(f.name for f in dataset.masks.iterdir()) == ["classes.json"]
+    assert calls == 5  # only first image's 5 tiles ran
+
+
+def test_mask_stops_when_classes_json_removed_mid_inference(dataset):
+    def delete_marker(image, phrase):
+        if dataset.classes_json.exists():
+            dataset.classes_json.unlink()
+        return finds_square(image, phrase)
+
+    with pytest.raises(ValueError) as exc:
+        run.mask(dataset, FakeSam(delete_marker), ["pothole"])
+    msg = str(exc.value)
+    assert "classes.json" in msg and "stop any anno mask that is still running" in msg
+    assert not list(dataset.masks.glob("*.txt"))
+
+
 def test_preview_draws_mask_and_box_and_ignores_data_yaml(dataset, capsys):
     def tile_only(image, phrase):
         box = image.getbbox()

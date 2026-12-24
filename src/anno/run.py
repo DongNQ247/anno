@@ -11,10 +11,26 @@ from PIL import Image, ImageDraw, ImageFont
 from anno import files, labels
 from anno.detect import image_size, load_image, raw
 from anno.geometry import Det, box_of, cross_class, merge
-from anno.project import Project, claim_classes
+from anno.project import Project, check_classes, claim_classes
 
 THRESHOLD = 0.5
 PALETTE = ((230, 40, 40), (30, 144, 255), (46, 204, 113), (243, 156, 18), (155, 89, 182))
+
+
+class _GuardError(ValueError):
+    pass
+
+
+def _check_marker(p: Project, objects: list[str]) -> None:
+    if not p.classes_json.exists() and not p.classes_json.is_symlink():
+        raise _GuardError(
+            "datasets/masks/classes.json is missing: stop any anno mask that is still running, "
+            "move datasets/masks and datasets/labels away and run anno mask again"
+        )
+    try:
+        check_classes(p, objects)
+    except ValueError as e:
+        raise _GuardError(str(e)) from None
 
 
 def find_objects(p: Project, sam, path: Path, objects: list[str], threshold: float) -> list[tuple[int, Det]]:
@@ -56,6 +72,8 @@ def _each(
             no_polygon += dropped
             note = f" ({dropped} without polygon)" if dropped else ""
             print(f"{n}/{len(paths)} {path.name}: {len(kept)} mask{note}", flush=True)
+        except _GuardError:
+            raise
         except Exception as e:
             failed.append(path.name)
             print(f"{n}/{len(paths)} {path.name}: error: {e}", flush=True)
@@ -86,6 +104,7 @@ def mask(p: Project, sam, objects: list[str], threshold: float = THRESHOLD) -> i
     def save(path: Path, kept: list[tuple[int, Det]], dropped: int) -> None:
         nonlocal done, skipped, no_polygon
         text = labels.write_masks(kept, image_size(path))
+        _check_marker(p, objects)
         if files.write_new(files.label(p.masks, path.name), text):
             done += 1
             no_polygon += dropped

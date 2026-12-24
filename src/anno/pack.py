@@ -5,7 +5,7 @@ import secrets
 import zipfile
 from pathlib import Path
 
-from anno import files
+from anno import files, labels
 from anno.project import Project, check_classes
 
 
@@ -31,6 +31,10 @@ def build(p: Project, objects: list[str], masks: bool = False) -> int:
     if not pairs:
         shown = source.relative_to(p.root) if source.is_relative_to(p.root) else source
         raise ValueError(f"nothing to pack: no images have a {kind} file in {shown}")
+
+    validator = labels.read_masks if masks else labels.read_boxes
+    for _, lbl_path in pairs:
+        validator(lbl_path, len(objects))
 
     p.zip_path.parent.mkdir(parents=True, exist_ok=True)
     while True:

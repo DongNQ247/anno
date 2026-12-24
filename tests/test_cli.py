@@ -302,3 +302,56 @@ def test_cli_box_visual_zip_end_to_end_and_class_guard(project, monkeypatch, cap
         err = capsys.readouterr().err
         assert "pothole" in err and "drain" in err
         assert "restore datasets/data.yaml" in err
+        assert "stop any anno mask that is still running" in err
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["box", "--f"],
+        ["mask", "--thresh", "0.4"],
+        ["preview", "--checkp", "x"],
+        ["doctor", "--checkp", "x"],
+        ["zip", "--m"],
+    ],
+)
+def test_abbreviated_options_exit_2_and_leave_edited_label(project, monkeypatch, argv):
+    project.data_yaml.write_text("names: [pothole]\n", encoding="utf-8")
+    project.masks.mkdir(parents=True, exist_ok=True)
+    project.classes_json.write_text('["pothole"]\n', encoding="utf-8")
+    (project.masks / "a.txt").write_text("0 0.1 0.2 0.3 0.2 0.3 0.6\n", encoding="utf-8")
+    (project.labels / "a.txt").write_text("edited\n", encoding="utf-8")
+    monkeypatch.chdir(project.root)
+
+    with pytest.raises(SystemExit) as exc:
+        cli.main(argv)
+    assert exc.value.code == 2
+    assert (project.labels / "a.txt").read_text(encoding="utf-8") == "edited\n"
+
+
+def test_cli_mask_class_guard_mid_run_exits_1(project, monkeypatch, capsys, tmp_path):
+    square_image(project.images / "a.png")
+    square_image(project.images / "b.png")
+    project.data_yaml.write_text("names: [pothole]\n", encoding="utf-8")
+    ckpt = tmp_path / "sam3.pt"
+    ckpt.write_bytes(b"x")
+    calls = 0
+
+    def swap_mid_run(image, phrase):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            backup = tmp_path / "old"
+            backup.mkdir()
+            shutil.move(str(project.masks), str(backup / "masks"))
+            project.masks.mkdir(parents=True)
+            project.classes_json.write_text('["drain"]\n', encoding="utf-8")
+        return finds_square(image, phrase)
+
+    monkeypatch.chdir(project.root)
+    monkeypatch.setattr("anno.detect.Sam3", lambda checkpoint: FakeSam(swap_mid_run))
+    assert cli.main(["mask", "--checkpoint", str(ckpt)]) == 1
+    err = capsys.readouterr().err
+    assert "pothole" in err and "drain" in err
+    assert "stop any anno mask that is still running" in err
+    assert sorted(f.name for f in project.masks.iterdir()) == ["classes.json"]

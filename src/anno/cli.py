@@ -67,15 +67,15 @@ def _run_check(p: Project, checkpoint: str | None) -> int:
 
 
 def _build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="anno", add_help=False)
+    parser = argparse.ArgumentParser(prog="anno", add_help=False, allow_abbrev=False)
     sub = parser.add_subparsers(dest="command", metavar="COMMAND")
-    sub.add_parser("help", help="show this guide")
-    sub.add_parser("init", help="create datasets folders and sample data.yaml")
+    sub.add_parser("help", help="show this guide", allow_abbrev=False)
+    sub.add_parser("init", help="create datasets folders and sample data.yaml", allow_abbrev=False)
 
-    doctor = sub.add_parser("doctor", help="check GPU, checkpoint, data.yaml and images")
+    doctor = sub.add_parser("doctor", help="check GPU, checkpoint, data.yaml and images", allow_abbrev=False)
     doctor.add_argument("--checkpoint", metavar="PATH", help="path to sam3.pt (else SAM3_CHECKPOINT)")
 
-    preview = sub.add_parser("preview", help="draw masks and boxes on the first N images")
+    preview = sub.add_parser("preview", help="draw masks and boxes on the first N images", allow_abbrev=False)
     preview.add_argument("count", nargs="?", type=_positive, default=5, metavar="N")
     preview.add_argument(
         "--threshold",
@@ -85,7 +85,7 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     preview.add_argument("--checkpoint", metavar="PATH", help="path to sam3.pt (else SAM3_CHECKPOINT)")
 
-    mask = sub.add_parser("mask", help="find objects from data.yaml and write masks")
+    mask = sub.add_parser("mask", help="find objects from data.yaml and write masks", allow_abbrev=False)
     mask.add_argument(
         "--threshold",
         type=_threshold,
@@ -94,12 +94,12 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     mask.add_argument("--checkpoint", metavar="PATH", help="path to sam3.pt (else SAM3_CHECKPOINT)")
 
-    box = sub.add_parser("box", help="make YOLO boxes from masks")
+    box = sub.add_parser("box", help="make YOLO boxes from masks", allow_abbrev=False)
     box.add_argument("--force", action="store_true", help="rewrite boxes for all images with a mask")
 
-    sub.add_parser("visual", help="write work/visual/index.html with masks and boxes")
+    sub.add_parser("visual", help="write work/visual/index.html with masks and boxes", allow_abbrev=False)
 
-    zip_cmd = sub.add_parser("zip", help="pack images, data.yaml and labels into dataset.zip")
+    zip_cmd = sub.add_parser("zip", help="pack images, data.yaml and labels into dataset.zip", allow_abbrev=False)
     zip_cmd.add_argument("--mask", action="store_true", help="pack datasets/masks instead of datasets/labels")
     return parser
 

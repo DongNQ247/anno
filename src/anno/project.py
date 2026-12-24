@@ -171,19 +171,14 @@ def _check_match(stored: list[str], objects: list[str]) -> None:
         raise ValueError(
             f"datasets/masks/classes.json has classes {dict(enumerate(stored))}, "
             f"not datasets/data.yaml {dict(enumerate(objects))}: "
-            "restore datasets/data.yaml, or move datasets/masks and datasets/labels away and run anno mask again "
+            "restore datasets/data.yaml, or stop any anno mask that is still running, "
+            "move datasets/masks and datasets/labels away and run anno mask again "
             "(cached results are reused)"
         )
 
 
 def check_classes(p: Project, objects: list[str]) -> None:
-    """Verify datasets/masks/classes.json matches `objects` when present (read-only)."""
-    if p.classes_json.exists() or p.classes_json.is_symlink():
-        _check_match(_read_classes_json(p), objects)
-
-
-def claim_classes(p: Project, objects: list[str]) -> None:
-    """Verify classes.json matches `objects`, or create it when no .txt files exist in masks/ or labels/."""
+    """Verify classes.json matches `objects`, and refuse .txt files in masks/ or labels/ without classes.json."""
     if p.classes_json.exists() or p.classes_json.is_symlink():
         _check_match(_read_classes_json(p), objects)
         return
@@ -192,8 +187,16 @@ def claim_classes(p: Project, objects: list[str]) -> None:
         joined = " and ".join(found)
         raise ValueError(
             f"datasets/masks/classes.json is missing while {joined} already has .txt files: "
-            "move datasets/masks and datasets/labels away and run anno mask again"
+            "stop any anno mask that is still running, move datasets/masks and datasets/labels away "
+            "and run anno mask again"
         )
+
+
+def claim_classes(p: Project, objects: list[str]) -> None:
+    """Verify classes.json matches `objects`, or create it when no .txt files exist in masks/ or labels/."""
+    check_classes(p, objects)
+    if p.classes_json.exists() or p.classes_json.is_symlink():
+        return
     text = json.dumps(objects, ensure_ascii=False, indent=2) + "\n"
     if not files.write_new(p.classes_json, text):
         _check_match(_read_classes_json(p), objects)

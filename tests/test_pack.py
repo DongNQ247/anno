@@ -97,3 +97,58 @@ def test_zip_refuses_class_guard_mismatch(project):
     with pytest.raises(ValueError, match="classes.json"):
         pack.build(project, ["pothole"])
     assert not project.zip_path.exists()
+
+
+@pytest.mark.parametrize("masks", [False, True])
+def test_zip_refuses_txt_without_classes_json_and_recovery_works(project, tmp_path, masks):
+    import shutil
+
+    project.data_yaml.write_text("names: [pothole]\n", encoding="utf-8")
+    _setup_images(project, ("a.jpg",))
+    target_dir = project.masks if masks else project.labels
+    target_dir.mkdir(parents=True, exist_ok=True)
+    (target_dir / "a.txt").write_text("", encoding="utf-8")
+    with pytest.raises(ValueError, match="classes.json") as exc:
+        pack.build(project, ["pothole"], masks=masks)
+    msg = str(exc.value)
+    assert ("datasets/masks" if masks else "datasets/labels") in msg
+    assert "stop any anno mask" in msg
+    assert not project.classes_json.exists()
+
+    backup = tmp_path / "old"
+    backup.mkdir()
+    if project.masks.exists():
+        shutil.move(str(project.masks), str(backup / "masks"))
+    if project.labels.exists():
+        shutil.move(str(project.labels), str(backup / "labels"))
+    claim_classes(project, ["pothole"])
+    target_dir.mkdir(parents=True, exist_ok=True)
+    (target_dir / "a.txt").write_text("", encoding="utf-8")
+    assert pack.build(project, ["pothole"], masks=masks) == 0
+    assert project.zip_path.is_file()
+
+
+@pytest.mark.parametrize(
+    "masks, content, expected_line",
+    [
+        (False, "0 0.5 0.5 0.2\n", "a.txt:1:"),
+        (False, "0 0.5 0.5 0.2 0.2\n2 0.5 0.5 0.2 0.2\n", "a.txt:2:"),
+        (True, "0 0.1 0.2 0.3 0.2\n", "a.txt:1:"),
+        (True, "0 0.2 0.1 0.2 0.5 0.2 0.8\n", "a.txt:1:"),
+        (True, "1 0.1 0.2 0.3 0.2 0.3 0.6\n", "a.txt:1:"),
+    ],
+)
+def test_zip_validates_files_before_writing_and_keeps_previous_zip(project, masks, content, expected_line):
+    project.data_yaml.write_text("names: [pothole]\n", encoding="utf-8")
+    claim_classes(project, ["pothole"])
+    _setup_images(project, ("a.jpg", "empty.jpg"))
+    target_dir = project.masks if masks else project.labels
+    (target_dir / "a.txt").write_text(content, encoding="utf-8")
+    (target_dir / "empty.txt").write_text("", encoding="utf-8")
+    project.zip_path.write_bytes(b"old-zip")
+
+    with pytest.raises(ValueError) as exc:
+        pack.build(project, ["pothole"], masks=masks)
+    assert expected_line in str(exc.value)
+    assert project.zip_path.read_bytes() == b"old-zip"
+    assert [f.name for f in project.root.iterdir() if f.name.endswith(".tmp")] == []

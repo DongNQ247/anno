@@ -56,6 +56,9 @@ def read_masks(path: Path, classes: int) -> list[tuple[int, list[Point]]]:
                 raise ValueError(f"{path.name}:{lineno}: coordinate {token!r} must be between 0 and 1")
             coords.append(value)
         points = [(coords[i], coords[i + 1]) for i in range(0, len(coords), 2)]
+        x0, y0, x1, y1 = box_of(points)
+        if x1 <= x0 or y1 <= y0:
+            raise ValueError(f"{path.name}:{lineno}: polygon has zero width or height")
         out.append((cls, points))
     return out
 
@@ -120,27 +123,29 @@ def box(p: Project, objects: list[str], force: bool = False) -> int:
 
     for mask_path in mask_files:
         label_path = p.labels / mask_path.name
-        if not force and label_path.exists():
-            skipped += 1
-            if label_path.stat().st_mtime_ns < mask_path.stat().st_mtime_ns:
-                older += 1
-            continue
         try:
+            if label_path.is_dir():
+                raise IsADirectoryError(f"is a directory: {label_path}")
+            if not force and label_path.exists():
+                skipped += 1
+                if label_path.stat().st_mtime_ns < mask_path.stat().st_mtime_ns:
+                    older += 1
+                continue
             polygons = read_masks(mask_path, len(objects))
-        except ValueError as e:
-            failed.append(str(e))
-            print(f"error: {e}", file=sys.stderr)
-            continue
-        text = _format_boxes(polygons)
-        if force:
-            files.write(label_path, text)
-            done += 1
-            count.update(cls for cls, _ in polygons)
-        elif files.write_new(label_path, text):
-            done += 1
-            count.update(cls for cls, _ in polygons)
-        else:
-            skipped += 1
+            text = _format_boxes(polygons)
+            if force:
+                files.write(label_path, text)
+                done += 1
+                count.update(cls for cls, _ in polygons)
+            elif files.write_new(label_path, text):
+                done += 1
+                count.update(cls for cls, _ in polygons)
+            else:
+                skipped += 1
+        except (OSError, ValueError) as e:
+            detail = str(e) if mask_path.name in str(e) else f"{mask_path.name}: {e}"
+            failed.append(detail)
+            print(f"error: {detail}", file=sys.stderr)
 
     print(f"Boxed images: {done}")
     for i, name in enumerate(objects):

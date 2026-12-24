@@ -47,6 +47,8 @@ def test_read_masks_valid_and_skips_blank_lines(tmp_path):
         ("0 0.1 0.2 inf 0.2 0.3 0.6\n", ":1:", "between 0 and 1"),
         ("0 0.1 0.2 1.5 0.2 0.3 0.6\n", ":1:", "between 0 and 1"),
         ("0 -0.1 0.2 0.3 0.2 0.3 0.6\n", ":1:", "between 0 and 1"),
+        ("0 0.2 0.1 0.2 0.5 0.2 0.8\n", ":1:", "width or height"),
+        ("0 0.1 0.4 0.5 0.4 0.8 0.4\n", ":1:", "width or height"),
     ],
 )
 def test_read_masks_reports_file_line_and_reason(tmp_path, content, expected_line, reason):
@@ -131,3 +133,56 @@ def test_box_refuses_class_guard_mismatch(project):
     with pytest.raises(ValueError, match="classes.json"):
         box(project, ["manhole"])
     assert not (project.labels / "a.txt").exists()
+
+
+def test_box_refuses_txt_without_classes_json_and_recovery_works(project, tmp_path):
+    import shutil
+
+    (project.masks / "a.txt").parent.mkdir(parents=True, exist_ok=True)
+    (project.masks / "a.txt").write_text("0 0.1 0.2 0.3 0.2 0.3 0.6\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="classes.json") as exc:
+        box(project, ["pothole"])
+    msg = str(exc.value)
+    assert "datasets/masks" in msg and "stop any anno mask" in msg
+    assert not project.classes_json.exists()
+
+    # Follow recovery: move masks and labels away, claim classes, add mask, run box.
+    backup = tmp_path / "old"
+    backup.mkdir()
+    shutil.move(str(project.masks), str(backup / "masks"))
+    shutil.move(str(project.labels), str(backup / "labels"))
+    claim_classes(project, ["pothole"])
+    (project.masks / "a.txt").write_text("0 0.1 0.2 0.3 0.2 0.3 0.6\n", encoding="utf-8")
+    assert box(project, ["pothole"]) == 0
+    assert (project.labels / "a.txt").exists()
+
+
+def test_box_force_keeps_old_label_on_zero_width_or_height_polygon(project, capsys):
+    claim_classes(project, ["pothole"])
+    (project.masks / "bad.txt").write_text("0 0.2 0.1 0.2 0.5 0.2 0.8\n", encoding="utf-8")
+    (project.masks / "ok.txt").write_text("0 0.1 0.2 0.3 0.2 0.3 0.6\n", encoding="utf-8")
+    (project.labels / "bad.txt").write_text("old-bad\n", encoding="utf-8")
+    (project.labels / "ok.txt").write_text("old-ok\n", encoding="utf-8")
+
+    assert box(project, ["pothole"], force=True) == 1
+    assert (project.labels / "bad.txt").read_text(encoding="utf-8") == "old-bad\n"
+    assert (project.labels / "ok.txt").read_text(encoding="utf-8") == "0 0.200000 0.400000 0.200000 0.400000\n"
+    err = capsys.readouterr().err
+    assert "bad.txt:1:" in err and "width or height" in err
+
+
+@pytest.mark.parametrize("force", [False, True])
+def test_box_directory_at_label_path_fails_only_that_image(project, capsys, force):
+    claim_classes(project, ["pothole"])
+    (project.masks / "a.txt").write_text("0 0.1 0.2 0.3 0.2 0.3 0.6\n", encoding="utf-8")
+    (project.masks / "b.txt").write_text("0 0.1 0.2 0.3 0.2 0.3 0.6\n", encoding="utf-8")
+    (project.masks / "c.txt").write_text("0 0.1 0.2 0.3 0.2 0.3 0.6\n", encoding="utf-8")
+    (project.labels / "b.txt").mkdir(parents=True)
+
+    assert box(project, ["pothole"], force=force) == 1
+    assert (project.labels / "a.txt").is_file()
+    assert (project.labels / "b.txt").is_dir()
+    assert (project.labels / "c.txt").is_file()
+    captured = capsys.readouterr()
+    assert "b.txt" in captured.err
+    assert "Failed masks: 1" in captured.out and "b.txt" in captured.out
