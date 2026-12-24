@@ -5,7 +5,7 @@ import pickle
 import sys
 from pathlib import Path
 
-from anno import check, detect, labels, pack, run, visual
+from anno import __version__, check, detect, labels, pack, run, visual
 from anno.project import Project, check_classes, checkpoint_path, init, read_objects
 
 GUIDE = """\
@@ -22,6 +22,7 @@ Commands:
   anno zip [--mask]                Pack images, data.yaml and boxes (or masks) into dataset.zip
 
 Options:
+  --version           Print the anno version
   --threshold FLOAT   Lowest score kept, 0.1 to 1 (default 0.5) [preview, mask]
   --checkpoint PATH   Path to sam3.pt (else SAM3_CHECKPOINT) [doctor, preview, mask]
   --force             Rewrite boxes for all images with a mask [box]
@@ -68,6 +69,7 @@ def _run_check(p: Project, checkpoint: str | None) -> int:
 
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="anno", add_help=False, allow_abbrev=False)
+    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     sub = parser.add_subparsers(dest="command", metavar="COMMAND")
     sub.add_parser("help", help="show this guide", allow_abbrev=False)
     sub.add_parser("init", help="create datasets folders and sample data.yaml", allow_abbrev=False)

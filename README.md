@@ -41,6 +41,7 @@ anno zip
 | Command | What it does |
 |---|---|
 | `anno help` | Shows the guide. `anno`, `anno -h` and `anno --help` do the same. |
+| `anno --version` | Prints the anno version. |
 | `anno init` | Creates `datasets/images`, `datasets/masks`, `datasets/labels` and a sample `datasets/data.yaml`. Existing files are left alone. |
 | `anno doctor` | Checks the GPU, the checkpoint, `datasets/data.yaml` and `datasets/images`. |
 | `anno preview [N]` | Draws masks and boxes on the first `N` images (default `5`) and saves them in `work/preview/`. Writes no masks or labels. |

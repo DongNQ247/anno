@@ -3,7 +3,7 @@ import shutil
 import pytest
 from conftest import FakeSam, rect_poly, square_image
 
-from anno import check, cli
+from anno import __version__, check, cli
 from anno.geometry import Det
 from anno.project import Project
 
@@ -30,6 +30,25 @@ def test_help_variants_print_same_guide_in_spec_order(capsys):
     assert positions == sorted(positions)
     assert "--threshold" in guide and "--checkpoint" in guide
     assert "--force" in guide and "--mask" in guide
+    assert "--version" in guide
+
+
+def test_version_prints_package_version_and_exits_0(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["--version"])
+    assert exc.value.code == 0
+    captured = capsys.readouterr()
+    assert captured.out == f"anno {__version__}\n"
+    assert captured.err == ""
+
+
+@pytest.mark.parametrize("arg", ["--vers", "-v", "version"])
+def test_unrecognized_version_forms_exit_2(arg, capsys):
+    with pytest.raises(SystemExit) as exc:
+        cli.main([arg])
+    assert exc.value.code == 2
+    assert arg in capsys.readouterr().err
 
 
 def test_unknown_command_exits_2(capsys):
