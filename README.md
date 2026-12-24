@@ -53,7 +53,7 @@ Tùy chọn chung:
 - `datasets/images/`: ảnh đầu vào (`.jpg`, `.jpeg`, `.png`, `.bmp`, `.webp`). Công cụ chỉ dùng ảnh nằm trực tiếp trong `datasets/images/`, không quét thư mục con. Hai ảnh trùng tên gốc (ví dụ `a.jpg` và `a.png`) gây lỗi.
 - `datasets/data.yaml`: danh sách class ở khóa `names` (dạng list hoặc mapping, id liên tiếp từ `0` đến `n-1`). Không cho phép tên rỗng, tên trùng (bỏ qua hoa thường), khóa trùng và `<<`.
 - `datasets/masks/`: file đa giác YOLO (`*.txt`). Ảnh không có đối tượng tạo file rỗng; detection không tạo được đa giác bị bỏ qua và được đếm.
-- `datasets/masks/classes.json`: lưu danh sách class mà `anno mask` đã dùng. Nếu `datasets/data.yaml` khác danh sách này, `mask`, `box`, `visual` và `zip` đều dừng và in cả hai danh sách. `anno mask` cũng dừng nếu `datasets/masks/` hoặc `datasets/labels/` đã có file `.txt` mà thiếu `classes.json`.
+- `datasets/masks/classes.json`: lưu danh sách class mà `anno mask` đã dùng. Nếu `datasets/data.yaml` khác danh sách này, `mask`, `box`, `visual` và `zip` đều dừng và in cả hai danh sách. Cả bốn lệnh cũng dừng nếu `datasets/masks/` hoặc `datasets/labels/` đã có file `.txt` mà thiếu `classes.json`. Khi đang chạy, `anno mask` kiểm tra lại trước mỗi lần ghi mask.
 - `datasets/labels/`: file box YOLO (`*.txt`).
 - `work/cache/masks/`: cache mask theo ảnh (`work/cache/masks/<ten-anh>.json`, gồm phiên bản định dạng, chữ ký checkpoint, kích thước/mtime ảnh, score, box và đa giác). Cache box cũ trong `work/cache/datasets/` không bị đọc hoặc xóa.
 - `work/preview/`: ảnh vẽ thử từ `anno preview`.
