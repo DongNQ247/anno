@@ -50,7 +50,7 @@ Tùy chọn chung:
 
 ## Cấu trúc thư mục
 
-- `datasets/images/`: ảnh đầu vào (`.jpg`, `.jpeg`, `.png`, `.bmp`, `.webp`). Hai ảnh trùng tên gốc (ví dụ `a.jpg` và `a.png`) gây lỗi.
+- `datasets/images/`: ảnh đầu vào (`.jpg`, `.jpeg`, `.png`, `.bmp`, `.webp`). Công cụ chỉ dùng ảnh nằm trực tiếp trong `datasets/images/`, không quét thư mục con. Hai ảnh trùng tên gốc (ví dụ `a.jpg` và `a.png`) gây lỗi.
 - `datasets/data.yaml`: danh sách class ở khóa `names` (dạng list hoặc mapping, id liên tiếp từ `0` đến `n-1`). Không cho phép tên rỗng, tên trùng (bỏ qua hoa thường), khóa trùng và `<<`.
 - `datasets/masks/`: file đa giác YOLO (`*.txt`). Ảnh không có đối tượng tạo file rỗng; detection không tạo được đa giác bị bỏ qua và được đếm.
 - `datasets/masks/classes.json`: lưu danh sách class mà `anno mask` đã dùng. Nếu `datasets/data.yaml` khác danh sách này, `mask`, `box`, `visual` và `zip` đều dừng và in cả hai danh sách. `anno mask` cũng dừng nếu `datasets/masks/` hoặc `datasets/labels/` đã có file `.txt` mà thiếu `classes.json`.
@@ -63,8 +63,8 @@ Tùy chọn chung:
 ## Chạy lại sau khi sửa threshold, mask hoặc class
 
 - Đổi threshold: xóa hoặc di chuyển các file `.txt` cần tạo lại trong `datasets/masks/` (giữ nguyên `classes.json` nếu class không đổi), rồi chạy `anno mask --threshold GIA_TRI_MOI`. Cache trong `work/cache/masks/` được tái sử dụng. Sau đó chạy `anno box --force` nếu cần cập nhật box.
-- Sau khi sửa mask trong `datasets/masks/`: chạy `anno box --force` để cập nhật lại box.
-- Khi `datasets/data.yaml` khác `datasets/masks/classes.json`: khôi phục `datasets/data.yaml`, hoặc di chuyển `datasets/masks` và `datasets/labels` sang nơi khác rồi chạy lại `anno mask`.
+- Sau khi sửa mask trong `datasets/masks/`: chạy `anno box --force` để cập nhật lại box. Lưu ý `--force` ghi đè toàn bộ file box có file mask tương ứng, kể cả file đã chỉnh sửa trực tiếp; để tạo lại một vài ảnh, xóa các file box đó trong `datasets/labels/` rồi chạy `anno box` không có `--force`.
+- Khi `datasets/data.yaml` khác `datasets/masks/classes.json`: khôi phục `datasets/data.yaml`, hoặc dừng tiến trình `anno mask` đang chạy, di chuyển `datasets/masks` và `datasets/labels` sang nơi khác rồi chạy lại `anno mask`.
 
 ## Kết quả đo và giới hạn
 
