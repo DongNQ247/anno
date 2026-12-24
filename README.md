@@ -1,30 +1,30 @@
 # anno
 
-Công cụ dòng lệnh dùng SAM3 để tạo mask dạng đa giác YOLO và box nháp từ danh sách class trong `datasets/data.yaml`. Không cần API key hay tải ảnh lên mạng.
+`anno` is a command-line tool that uses SAM3 to draft YOLO labels: polygon masks, and boxes made from those masks. It looks for the classes listed in `datasets/data.yaml`. Your images stay on your machine, and no API key is needed.
 
-Kiểm tra và chỉnh sửa mask hoặc box trước khi huấn luyện model.
+The labels are drafts. Review and correct them before you train a model.
 
-## Cài đặt
+## Install
 
-Yêu cầu Python 3.12, GPU NVIDIA hỗ trợ CUDA và file checkpoint `sam3.pt`.
+You need Python 3.12, an NVIDIA GPU with CUDA and the SAM3 checkpoint file, `sam3.pt`.
 
 ```bash
-uv tool install /duong-dan/toi/anno
+uv tool install /path/to/anno
 ```
 
-Khi cập nhật mã nguồn, chạy lại với `--force`:
+To update after the source changes, run it again with `--force`:
 
 ```bash
-uv tool install --force /duong-dan/toi/anno
+uv tool install --force /path/to/anno
 ```
 
-## Bắt đầu nhanh
+## Quick start
 
-Chạy trong thư mục dự án:
+Run these in your project folder:
 
 ```bash
-export SAM3_CHECKPOINT=/duong-dan/toi/sam3.pt
-anno init        # chép ảnh vào datasets/images/ và sửa datasets/data.yaml
+export SAM3_CHECKPOINT=/path/to/sam3.pt
+anno init        # then copy images to datasets/images/ and edit datasets/data.yaml
 anno doctor
 anno preview 5
 anno mask
@@ -33,79 +33,96 @@ anno visual
 anno zip
 ```
 
-## Danh sách lệnh
+## Commands
 
-- `anno help` (hoặc `anno`, `anno -h`, `anno --help`): hiển thị hướng dẫn.
-- `anno init`: tạo `datasets/images`, `datasets/masks`, `datasets/labels` và file mẫu `datasets/data.yaml` (không thay đổi file đã có).
-- `anno doctor [--checkpoint PATH]`: kiểm tra GPU, checkpoint, `datasets/data.yaml` và `datasets/images`.
-- `anno preview [N] [--threshold FLOAT] [--checkpoint PATH]`: vẽ mask và box lên `N` ảnh đầu (mặc định `5`) trong `work/preview/`, không ghi file mask hay label.
-- `anno mask [--threshold FLOAT] [--checkpoint PATH]`: tìm đối tượng từ `datasets/data.yaml` và ghi `datasets/masks/<ten-anh>.txt`.
-- `anno box [--force]`: tạo box YOLO trong `datasets/labels/<ten-anh>.txt` từ hình chữ nhật nhỏ nhất bao quanh mask. Không ghi đè file label đã có trừ khi truyền `--force`; khi không truyền `--force`, lệnh báo số file box cũ hơn file mask.
-- `anno visual`: ghi `work/visual/index.html` hiển thị mask và box (tùy chọn), có công tắc bật/tắt cho mask, box, từng class và bộ lọc ảnh có/không có đối tượng.
-- `anno zip [--mask]`: đóng gói `images/`, `labels/` và `data.yaml` (chép nguyên bản) vào `dataset.zip`. Truyền `--mask` để đóng gói đa giác từ `datasets/masks/` vào `labels/`. Ảnh thiếu file label (hoặc mask khi dùng `--mask`) bị bỏ qua và được đếm; file cũ giữ nguyên nếu quá trình đóng gói gặp lỗi.
+| Command | What it does |
+|---|---|
+| `anno help` | Shows the guide. `anno`, `anno -h` and `anno --help` do the same. |
+| `anno init` | Creates `datasets/images`, `datasets/masks`, `datasets/labels` and a sample `datasets/data.yaml`. Existing files are left alone. |
+| `anno doctor` | Checks the GPU, the checkpoint, `datasets/data.yaml` and `datasets/images`. |
+| `anno preview [N]` | Draws masks and boxes on the first `N` images (default `5`) and saves them in `work/preview/`. Writes no masks or labels. |
+| `anno mask` | Finds the objects and writes `datasets/masks/<image-name>.txt`. Images that already have a mask file are skipped. |
+| `anno box [--force]` | Writes `datasets/labels/<image-name>.txt`, using the smallest rectangle around each mask. Existing label files are kept unless you pass `--force`. Without it, the command tells you how many boxes are older than their masks. |
+| `anno visual` | Writes `work/visual/index.html`, a page (in Vietnamese) that shows masks and any boxes. You can switch masks, boxes and each class on or off, and filter images with or without objects. |
+| `anno zip [--mask]` | Packs `images/`, `labels/` and an exact copy of `data.yaml` into `dataset.zip`. With `--mask`, `labels/` holds the polygons instead of the boxes. Images without a label file (or a mask file, with `--mask`) are left out and counted. If packing fails, the previous zip is kept. |
 
-Tùy chọn chung:
-- `--threshold FLOAT`: score thấp nhất giữ lại, từ `0.1` đến `1` (mặc định `0.5`).
-- `--checkpoint PATH`: đường dẫn tới `sam3.pt` (hỗ trợ `~`). Nếu bỏ qua, công cụ đọc biến môi trường `SAM3_CHECKPOINT`. Công cụ không đọc `.env`.
+Shared options:
 
-## Cấu trúc thư mục
+- `--threshold FLOAT` (`preview`, `mask`): the lowest score to keep, from `0.1` to `1`. The default is `0.5`.
+- `--checkpoint PATH` (`doctor`, `preview`, `mask`): the path to `sam3.pt`; `~` works. Without it, `anno` reads the `SAM3_CHECKPOINT` environment variable. It does not read `.env` files.
 
-- `datasets/images/`: ảnh đầu vào (`.jpg`, `.jpeg`, `.png`, `.bmp`, `.webp`). Công cụ chỉ dùng ảnh nằm trực tiếp trong `datasets/images/`, không quét thư mục con. Hai ảnh trùng tên gốc (ví dụ `a.jpg` và `a.png`) gây lỗi.
-- `datasets/data.yaml`: danh sách class ở khóa `names` (dạng list hoặc mapping, id liên tiếp từ `0` đến `n-1`). Không cho phép tên rỗng, tên trùng (bỏ qua hoa thường), khóa trùng và `<<`.
-- `datasets/masks/`: file đa giác YOLO (`*.txt`). Ảnh không có đối tượng tạo file rỗng; detection không tạo được đa giác bị bỏ qua và được đếm.
-- `datasets/masks/classes.json`: lưu danh sách class mà `anno mask` đã dùng. Nếu `datasets/data.yaml` khác danh sách này, `mask`, `box`, `visual` và `zip` đều dừng và in cả hai danh sách. Cả bốn lệnh cũng dừng nếu `datasets/masks/` hoặc `datasets/labels/` đã có file `.txt` mà thiếu `classes.json`. Khi đang chạy, `anno mask` kiểm tra lại trước mỗi lần ghi mask.
-- `datasets/labels/`: file box YOLO (`*.txt`).
-- `work/cache/masks/`: cache mask theo ảnh (`work/cache/masks/<ten-anh>.json`, gồm phiên bản định dạng, chữ ký checkpoint, kích thước/mtime ảnh, score, box và đa giác). Cache box cũ trong `work/cache/datasets/` không bị đọc hoặc xóa.
-- `work/preview/`: ảnh vẽ thử từ `anno preview`.
-- `work/visual/index.html`: trang xem mask và box từ `anno visual`.
-- `dataset.zip`: gói dữ liệu đầu ra từ `anno zip`.
+## Files and folders
 
-## Chạy lại sau khi sửa threshold, mask hoặc class
+- `datasets/images/`: your images (`.jpg`, `.jpeg`, `.png`, `.bmp`, `.webp`). Subfolders are not searched. Two images with the same base name, such as `a.jpg` and `a.png`, cause an error.
+- `datasets/data.yaml`: the class names, under `names`, as a list or a mapping. SAM3 searches for each name as written. Ids must run from `0` to `n-1`. Empty names, repeated names (ignoring case), repeated keys and `<<` are refused.
+- `datasets/masks/`: YOLO polygon files (`*.txt`). An image without objects gets an empty file. A detection that yields no polygon is left out and counted.
+- `datasets/masks/classes.json`: the classes `anno mask` used. See [When the classes change](#when-the-classes-change).
+- `datasets/labels/`: YOLO box files (`*.txt`).
+- `work/cache/masks/`: one JSON file per image with the scores, boxes and polygons SAM3 found. It is reused until the image or the checkpoint changes. Box caches from the older tool, in `work/cache/datasets/`, are neither read nor deleted.
+- `work/preview/`, `work/visual/index.html`, `dataset.zip`: the output of `anno preview`, `anno visual` and `anno zip`.
 
-- Đổi threshold: xóa hoặc di chuyển các file `.txt` cần tạo lại trong `datasets/masks/` (giữ nguyên `classes.json` nếu class không đổi), rồi chạy `anno mask --threshold GIA_TRI_MOI`. Cache trong `work/cache/masks/` được tái sử dụng. Sau đó chạy `anno box --force` nếu cần cập nhật box.
-- Sau khi sửa mask trong `datasets/masks/`: chạy `anno box --force` để cập nhật lại box. Lưu ý `--force` ghi đè toàn bộ file box có file mask tương ứng, kể cả file đã chỉnh sửa trực tiếp; để tạo lại một vài ảnh, xóa các file box đó trong `datasets/labels/` rồi chạy `anno box` không có `--force`.
-- Khi `datasets/data.yaml` khác `datasets/masks/classes.json`: khôi phục `datasets/data.yaml`, hoặc dừng tiến trình `anno mask` đang chạy, di chuyển `datasets/masks` và `datasets/labels` sang nơi khác rồi chạy lại `anno mask`.
+## Redoing labels
 
-## Kết quả đo và giới hạn
+### With another threshold
 
-Hai lần đo đầu dùng box của chính SAM3, lần thứ ba dùng box tạo từ mask bằng `anno box`. Chất lượng mask chưa được đo vì bộ dữ liệu chỉ có label dạng box.
+Delete or move the `.txt` files you want to redo in `datasets/masks/`, but keep `classes.json`. Then run `anno mask --threshold NEW_VALUE`. The cache is reused, so SAM3 does not have to search those images again. Boxes do not update on their own: run `anno box --force`.
 
-Lần đo đầu dùng 100 ảnh đường chưa dùng khi chọn cụm từ, gồm 94 ổ gà, IoU ≥ 0,5. Hai dòng đầu dùng threshold `0.4`.
+### After editing masks
 
-| Cấu hình | Đúng | Sai | F1 |
-|---|---:|---:|---:|
-| 4 cụm từ từ `compile` (`anno-sam3`) | 66 | 99 | 0,51 |
-| Một cụm từ `pothole` | 67 | 56 | 0,62 |
-| 4 cụm từ + judge Gemini, threshold tối ưu (`0.7`) | 54 | 20 | 0,64 |
-| Một cụm từ `pothole`, threshold tối ưu (`0.5`) | 61 | 26 | 0,67 |
+Run `anno box --force`. **It replaces every box file that has a mask file, including boxes you edited by hand.** To redo only a few images, delete their files in `datasets/labels/` and run `anno box` without `--force`.
 
-Hai threshold tối ưu trong bảng trên được chọn trên chính bộ ảnh chấm điểm nên chỉ dùng tham khảo.
+### When the classes change
 
-Lần đo thứ hai dùng 100 ảnh mới (108 ổ gà, IoU ≥ 0,5) với một cụm từ `pothole`. Hai threshold được chọn trước khi chạy.
+`mask`, `box`, `visual` and `zip` stop if `datasets/data.yaml` no longer matches `classes.json`, and print both lists. They also stop if `datasets/masks/` or `datasets/labels/` has `.txt` files but `classes.json` is missing. `anno mask` checks again before it writes each mask.
 
-| Threshold | Đúng | Sai | Bỏ sót | F1 |
+You can restore the old `datasets/data.yaml`. To use the new classes instead, stop any `anno mask` that is still running, move `datasets/masks` and `datasets/labels` somewhere else, and run `anno mask` again.
+
+## Results and limits
+
+All three tests below looked for potholes only, so they say nothing about other objects. A detection counts as correct when its IoU with a labeled box is at least 0.5. Mask quality has not been measured, because the test data only has box labels.
+
+### Test 1: 100 road images, 94 potholes
+
+These images were not used to choose the phrases. The boxes came straight from SAM3.
+
+| Setup | Threshold | Correct | Wrong | F1 |
 |---|---:|---:|---:|---:|
-| `0.4` | 80 | 82 | 28 | 0,59 |
-| `0.5` | 72 | 41 | 36 | 0,65 |
+| 4 phrases from `compile` in `anno-sam3`, an earlier tool | `0.4` | 66 | 99 | 0.51 |
+| The single phrase `pothole` | `0.4` | 67 | 56 | 0.62 |
+| 4 phrases and a Gemini judge | `0.7` (best) | 54 | 20 | 0.64 |
+| The single phrase `pothole` | `0.5` (best) | 61 | 26 | 0.67 |
 
-Lần đo thứ ba chạy `anno mask` và `anno box` trên đúng 100 ảnh của lần thứ hai, threshold `0.5`. Kết quả có 143 mask, tương ứng đủ 143 box của SAM3; IoU giữa box tạo từ mask và box của SAM3 có trung vị 0,94, thấp nhất 0,79. Điểm không đổi: 72 đúng, 41 sai, 36 bỏ sót, F1 0,65.
+The two "best" thresholds were picked on the same images they were scored on, so treat those rows as a rough guide.
 
-Cả ba lần đo chỉ đánh giá ổ gà.
+### Test 2: 100 new images, 108 potholes
 
-Thời gian xử lý mỗi ảnh trên RTX 3050 Laptop 4 GB, với một cụm từ và ảnh khoảng 3680 × 2760 pixel, chưa tính thời gian nạp model:
+The phrase was `pothole`, and both thresholds were chosen before the run. The boxes again came straight from SAM3.
 
-| Lần đo | Trung vị | Trung bình | Tối đa |
+| Threshold | Correct | Wrong | Missed | F1 |
+|---|---:|---:|---:|---:|
+| `0.4` | 80 | 82 | 28 | 0.59 |
+| `0.5` | 72 | 41 | 36 | 0.65 |
+
+### Test 3: boxes made from masks
+
+We ran `anno mask` and `anno box` on the images from test 2 at threshold `0.5`. The 143 masks matched all 143 SAM3 boxes. The IoU between a box made from a mask and SAM3's own box had a median of 0.94 and a minimum of 0.79. The score was the same as in test 2: 72 correct, 41 wrong, 36 missed, F1 0.65.
+
+### Time per image
+
+Measured on an RTX 3050 Laptop GPU with 4 GB, using one phrase and images of about 3680 × 2760 pixels. Model loading is not included.
+
+| Run | Median | Mean | Slowest |
 |---|---:|---:|---:|
-| Thứ hai (chỉ box) | 10 giây | 11,4 giây | 31 giây |
-| Thứ ba (mask) | 5,8 giây | 6,0 giây | 14 giây |
+| Test 2 (boxes only) | 10 s | 11.4 s | 31 s |
+| Test 3 (masks) | 5.8 s | 6.0 s | 14 s |
 
-Hai lần chạy không cùng điều kiện máy, nên bảng này không cho thấy tạo mask nhanh hơn chỉ tạo box.
+The machine was not in the same condition for both runs, so this does not show that masks are faster than boxes.
 
-## Công cụ đánh giá
+## Evaluation scripts
 
-Hai script trong `tools/` so sánh `datasets/labels` với thư mục chuẩn `TRUTH` (gồm `data.yaml` và `labels/`), ghép class theo tên:
+Two scripts in `tools/` compare `datasets/labels` with a ground-truth folder, `TRUTH`, that holds `data.yaml` and `labels/`. Classes are matched by name. `score.py` prints the counts and F1. `visualize.py` writes a page to `OUT` that shows correct, wrong and missed boxes.
 
 ```bash
-uv run --project /duong-dan/toi/anno python /duong-dan/toi/anno/tools/score.py PROJECT TRUTH [--ignore NAME ...]
-uv run --project /duong-dan/toi/anno python /duong-dan/toi/anno/tools/visualize.py PROJECT TRUTH OUT [--ignore NAME ...]
+uv run --project /path/to/anno python /path/to/anno/tools/score.py PROJECT TRUTH [--ignore NAME ...]
+uv run --project /path/to/anno python /path/to/anno/tools/visualize.py PROJECT TRUTH OUT [--ignore NAME ...]
 ```
