@@ -6,3 +6,8 @@ __pycache__/
 .mypy_cache/
 models/
 work/
+
+# Local planning notes and agent files
+/docs/superpowers/
+/AGENTS.md
+/CLAUDE.md
