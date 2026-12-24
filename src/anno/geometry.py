@@ -1,7 +1,18 @@
-"""Boxes, tiles and duplicate removal."""
+"""Boxes, tiles, detections, and duplicate removal."""
 
+from collections.abc import Sequence
+from dataclasses import dataclass
+
+Point = tuple[float, float]  # x, y in pixels
 Box = tuple[float, float, float, float]  # x1, y1, x2, y2 in pixels
-Det = tuple[float, Box]  # score, box
+
+
+@dataclass(frozen=True)
+class Det:
+    score: float
+    box: Box
+    polygon: tuple[Point, ...]
+
 
 # passes as (columns, rows): the whole image plus 2x2 overlapping tiles
 LAYOUTS = [(1, 1), (2, 2)]
@@ -29,6 +40,13 @@ def is_cut(box: Box, tile: tuple[int, int, int, int], w: int, h: int) -> bool:
     )
 
 
+def box_of(polygon: Sequence[Point]) -> Box:
+    """Smallest axis-aligned rectangle enclosing `polygon`."""
+    xs = [p[0] for p in polygon]
+    ys = [p[1] for p in polygon]
+    return (min(xs), min(ys), max(xs), max(ys))
+
+
 def _area(a: Box) -> float:
     return (a[2] - a[0]) * (a[3] - a[1])
 
@@ -45,15 +63,18 @@ def iou(a: Box, b: Box) -> float:
 def merge(dets: list[Det]) -> list[Det]:
     """Best score first; drop boxes that overlap or sit inside a kept one."""
     keep: list[Det] = []
-    for score, box in sorted(dets, key=lambda d: d[0], reverse=True):
-        if all(iou(box, k) < 0.5 and _inter(box, k) / (min(_area(box), _area(k)) + 1e-9) < 0.8 for _, k in keep):
-            keep.append((score, box))
+    for det in sorted(dets, key=lambda d: d.score, reverse=True):
+        if all(
+            iou(det.box, k.box) < 0.5 and _inter(det.box, k.box) / (min(_area(det.box), _area(k.box)) + 1e-9) < 0.8
+            for k in keep
+        ):
+            keep.append(det)
     return keep
 
 
 def cross_class(items: list[tuple[int, Det]]) -> list[tuple[int, Det]]:
     keep: list[tuple[int, Det]] = []
-    for cls, det in sorted(items, key=lambda item: item[1][0], reverse=True):
-        if all(cls == other or iou(det[1], kept[1]) < 0.8 for other, kept in keep):
+    for cls, det in sorted(items, key=lambda item: item[1].score, reverse=True):
+        if all(cls == other or iou(det.box, kept.box) < 0.8 for other, kept in keep):
             keep.append((cls, det))
     return keep

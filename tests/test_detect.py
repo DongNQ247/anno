@@ -6,12 +6,129 @@ import sys
 import types
 import zlib
 
+import numpy as np
 import pytest
 import torch
-from conftest import FakeSam
+from conftest import FakeSam, rect_poly
 from PIL import Image, JpegImagePlugin, PngImagePlugin, WebPImagePlugin
 
-from anno.detect import Sam3, cache_file, image_size, load_image, raw, stamp, write_cache
+from anno.detect import CACHE_VERSION, Sam3, cache_file, image_size, load_image, polygon, raw, stamp, write_cache
+from anno.geometry import Det
+
+
+def _det(score, box, poly=None):
+    return Det(score, box, rect_poly(box) if poly is None else poly)
+
+
+def test_polygon_rectangle_gives_corners_inside_mask():
+    mask = np.zeros((100, 120), dtype=np.float32)
+    mask[20:60, 10:50] = 0.8
+    poly = polygon(mask)
+    assert len(poly) == 4
+    assert set(poly) == {(10.0, 20.0), (49.0, 20.0), (49.0, 59.0), (10.0, 59.0)}
+    assert all(0 <= x <= 120 and 0 <= y <= 100 for x, y in poly)
+
+
+def test_polygon_threshold_is_strictly_above_half():
+    mask = np.zeros((50, 50), dtype=np.float32)
+    mask[10:30, 10:30] = 0.5
+    assert polygon(mask) == ()
+    mask[10:30, 10:30] = 0.51
+    assert len(polygon(mask)) == 4
+
+
+def test_polygon_two_parts_gives_larger_and_fills_hole():
+    mask = np.zeros((100, 100), dtype=np.float32)
+    # Smaller part
+    mask[5:15, 5:15] = 1.0
+    # Larger part with a hole in the middle
+    mask[30:80, 40:90] = 1.0
+    mask[45:65, 55:75] = 0.0
+    poly = polygon(mask)
+    assert len(poly) == 4
+    assert set(poly) == {(40.0, 30.0), (89.0, 30.0), (89.0, 79.0), (40.0, 79.0)}
+
+
+@pytest.mark.parametrize("kind", ["empty", "one_pixel", "h_line", "v_line"])
+def test_polygon_degenerate_masks_give_empty(kind):
+    mask = np.zeros((50, 50), dtype=np.float32)
+    if kind == "one_pixel":
+        mask[20, 20] = 1.0
+    elif kind == "h_line":
+        mask[20, 10:40] = 1.0
+    elif kind == "v_line":
+        mask[10:40, 20] = 1.0
+    assert polygon(mask) == ()
+
+
+def test_polygon_rejects_non_2d_mask():
+    with pytest.raises(ValueError, match="2D"):
+        polygon(np.zeros((2, 10, 10), dtype=np.float32))
+
+
+def test_polygon_simplifies_within_one_pixel():
+    yy, xx = np.ogrid[:200, :200]
+    mask = ((xx - 100) ** 2 + (yy - 100) ** 2 <= 60**2).astype(np.float32)
+    poly = polygon(mask)
+    assert 8 <= len(poly) < 100
+    assert all(0 <= x <= 200 and 0 <= y <= 200 for x, y in poly)
+
+
+def test_sam3_find_converts_masks_on_cpu_and_returns_plain_dets(tmp_path):
+    cpu_calls = []
+
+    class SpyTensor:
+        def __init__(self, tensor):
+            self._t = tensor
+
+        def __gt__(self, other):
+            return SpyTensor(self._t > other)
+
+        def detach(self):
+            return self
+
+        def cpu(self):
+            cpu_calls.append(self._t.shape)
+            return self._t.cpu()
+
+        def __len__(self):
+            return len(self._t)
+
+        def __iter__(self):
+            for item in self._t:
+                yield SpyTensor(item)
+
+    mask_tensor = torch.zeros((2, 1, 60, 80), dtype=torch.bfloat16)
+    mask_tensor[0, 0, 10:30, 20:50] = 0.9
+    # Second mask is empty -> empty polygon
+    out = {
+        "scores": torch.tensor([0.9, 0.7], dtype=torch.bfloat16),
+        "boxes": torch.tensor([[20.0, 10.0, 50.0, 30.0], [1.0, 1.0, 5.0, 5.0]], dtype=torch.bfloat16),
+        "masks": SpyTensor(mask_tensor),
+    }
+
+    class FakeProcessor:
+        def __init__(self):
+            self.resets = 0
+
+        def reset_all_prompts(self, state):
+            self.resets += 1
+
+        def set_text_prompt(self, prompt, state):
+            assert prompt == "pothole"
+            return out
+
+    sam = Sam3(tmp_path / "sam3.pt", device="cpu")
+    sam._processor = FakeProcessor()
+    dets = sam.find({}, "pothole")
+    assert len(cpu_calls) == 2
+    assert len(dets) == 2
+    assert isinstance(dets[0], Det)
+    assert isinstance(dets[0].score, float)
+    assert dets[0].box == (20.0, 10.0, 50.0, 30.0)
+    assert set(dets[0].polygon) == {(20.0, 10.0), (49.0, 10.0), (49.0, 29.0), (20.0, 29.0)}
+    assert dets[1].polygon == ()
+    assert all(type(coord) is float for pt in dets[0].polygon for coord in pt)
 
 
 def test_raw_encodes_once_per_tile_and_caches(project, fake_sam, image_file):
@@ -21,12 +138,18 @@ def test_raw_encodes_once_per_tile_and_caches(project, fake_sam, image_file):
     assert fake_sam.encodes == 5
 
 
-def test_raw_offsets_boxes_and_drops_cut_ones(project, image_file):
+def test_raw_offsets_boxes_and_polygons_and_drops_cut_ones(project, image_file):
     # one box well inside every tile, one touching the left edge of every tile
-    sam = FakeSam(lambda tile, phrase: [(0.9, (100, 100, 150, 150)), (0.5, (0, 100, 50, 150))])
+    sam = FakeSam(
+        lambda tile, phrase: [
+            _det(0.9, (100, 100, 150, 150), ((102, 104), (148, 104), (148, 146))),
+            _det(0.5, (0, 100, 50, 150), ((5, 105), (45, 105), (45, 145))),
+        ]
+    )
     out = raw(project, sam, image_file, {"a"})
     two = out["a"]
-    assert (0.9, (544, 322, 594, 372)) in two  # offset by the last tile
+    expected_shifted = Det(0.9, (544, 322, 594, 372), ((546, 326), (592, 326), (592, 368)))
+    assert expected_shifted in two  # offset by the last tile (444, 222)
     assert len(two) == 2 + 4 + 2  # full image, four inner boxes, edge box only in the two left tiles
 
 
@@ -41,30 +164,82 @@ def test_cache_dropped_when_checkpoint_or_image_changes(project, fake_sam, image
 
 
 def test_cache_written_before_the_cleanup_is_still_used(project, fake_sam, image_file):
-    entries = {"1x1": {"a": [[0.9, [1, 2, 3, 4]]]}, "2x2": {"a": []}}
-    write_cache(cache_file(project, image_file, ".json"), [fake_sam.signature, stamp(image_file)], entries)
-    assert raw(project, fake_sam, image_file, {"a"}) == {"a": [(0.9, (1, 2, 3, 4))]}
+    entries = {"1x1": {"a": [[0.9, [1, 2, 3, 4], [[1, 2], [3, 2], [3, 4]]]]}, "2x2": {"a": []}}
+    write_cache(
+        cache_file(project, image_file, ".json"),
+        [CACHE_VERSION, fake_sam.signature, stamp(image_file)],
+        entries,
+    )
+    assert raw(project, fake_sam, image_file, {"a"}) == {
+        "a": [Det(0.9, (1, 2, 3, 4), ((1, 2), (3, 2), (3, 4)))]
+    }
     assert fake_sam.encodes == 0
 
 
-def test_anno_sam3_literal_cache_json_is_reused_without_encode(project, fake_sam):
+def test_mask_cache_literal_json_format_and_reuse_without_encode(project, fake_sam):
     img_path = project.images / "sample.jpg"
     Image.new("RGB", (1000, 500)).save(img_path)
     stat = img_path.stat()
-    target = project.root / "work/cache/datasets/sample.jpg.json"
+    target = project.root / "work/cache/masks/sample.jpg.json"
     target.parent.mkdir(parents=True, exist_ok=True)
     payload = {
-        "key": [fake_sam.signature, [stat.st_size, stat.st_mtime_ns]],
+        "key": [CACHE_VERSION, fake_sam.signature, [stat.st_size, stat.st_mtime_ns]],
         "entries": {
-            "1x1": {"pothole": [[0.9, [1, 2, 3, 4]]], "extra phrase": [[0.8, [5, 6, 7, 8]]]},
-            "2x2": {"pothole": [[0.7, [10, 20, 30, 40]]], "extra phrase": []},
+            "1x1": {
+                "pothole": [[0.9, [1, 2, 3, 4], [[1, 2], [3, 2], [3, 4]]]],
+                "extra phrase": [[0.8, [5, 6, 7, 8], [[5, 6], [7, 6], [7, 8]]]],
+            },
+            "2x2": {
+                "pothole": [[0.7, [10, 20, 30, 40], []]],
+                "extra phrase": [],
+            },
         },
     }
     target.write_text(json.dumps(payload), encoding="utf-8")
     assert raw(project, fake_sam, img_path, {"pothole"}) == {
-        "pothole": [(0.9, (1, 2, 3, 4)), (0.7, (10, 20, 30, 40))]
+        "pothole": [
+            Det(0.9, (1, 2, 3, 4), ((1, 2), (3, 2), (3, 4))),
+            Det(0.7, (10, 20, 30, 40), ()),
+        ]
     }
     assert fake_sam.encodes == 0 and fake_sam.finds == 0
+
+
+def test_cache_wrong_version_is_ignored_and_old_box_cache_is_untouched(project, image_file):
+    stat = image_file.stat()
+    # Old box cache in work/cache/datasets/ must be neither read nor deleted.
+    old_cache = project.root / "work/cache/datasets" / f"{image_file.name}.json"
+    old_cache.parent.mkdir(parents=True, exist_ok=True)
+    old_bytes = json.dumps(
+        {
+            "key": ["fake", [stat.st_size, stat.st_mtime_ns]],
+            "entries": {"1x1": {"a": [[0.9, [1, 2, 3, 4]]]}, "2x2": {"a": []}},
+        }
+    ).encode("utf-8")
+    old_cache.write_bytes(old_bytes)
+
+    # Mask cache with wrong version must be ignored.
+    new_cache = project.root / "work/cache/masks" / f"{image_file.name}.json"
+    new_cache.parent.mkdir(parents=True, exist_ok=True)
+    new_cache.write_text(
+        json.dumps(
+            {
+                "key": [CACHE_VERSION + 1, "fake", [stat.st_size, stat.st_mtime_ns]],
+                "entries": {"1x1": {"a": [[0.9, [1, 2, 3, 4], [[1, 2], [3, 2], [3, 4]]]]}, "2x2": {"a": []}},
+            }
+        ),
+        encoding="utf-8",
+    )
+    sam = FakeSam(lambda tile, phrase: [_det(0.8, (20, 20, 40, 40))])
+    out = raw(project, sam, image_file, {"a"})
+    assert sam.encodes == 5
+    assert old_cache.read_bytes() == old_bytes
+    saved = json.loads(new_cache.read_text(encoding="utf-8"))
+    assert saved["key"] == [CACHE_VERSION, "fake", [stat.st_size, stat.st_mtime_ns]]
+    assert saved["entries"]["1x1"]["a"] == [
+        [0.8, [20, 20, 40, 40], [[20.0, 20.0], [40.0, 20.0], [40.0, 40.0], [20.0, 40.0]]]
+    ]
+    assert out["a"][0] == _det(0.8, (20, 20, 40, 40))
 
 
 def test_load_image_applies_exif(tmp_path):

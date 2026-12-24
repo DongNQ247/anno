@@ -7,7 +7,7 @@ from typing import Any
 
 from anno import files
 from anno.detect import load_image
-from anno.geometry import Box, Det, iou
+from anno.geometry import Box, iou
 from anno.project import read_classes
 
 
@@ -37,7 +37,7 @@ def read_labels(path: Path, size: tuple[int, int], classes: dict[int, str]) -> l
     return out
 
 
-def match_boxes(preds: list[Det], truth: list[Box], ignore: list[Box]) -> list[tuple[str, Box]]:
+def match_boxes(preds: list[tuple[float, Box]], truth: list[Box], ignore: list[Box]) -> list[tuple[str, Box]]:
     """Match predictions to truth at IoU >= 0.5; one truth box per prediction, ignore overlaps marked 'ign'."""
     free = list(truth)
     rows: list[tuple[str, Box]] = []

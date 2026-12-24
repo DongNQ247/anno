@@ -1,9 +1,10 @@
 import shutil
 
 import pytest
-from conftest import FakeSam, square_image
+from conftest import FakeSam, rect_poly, square_image
 
 from anno import check, cli
+from anno.geometry import Det
 from anno.project import Project
 
 
@@ -14,7 +15,7 @@ def clean_env(monkeypatch):
 
 def finds_square(image, phrase):
     box = image.getbbox()
-    return [(0.9, box)] if phrase == "pothole" and box else []
+    return [Det(0.9, box, rect_poly(box))] if phrase == "pothole" and box else []
 
 
 def test_help_variants_print_same_guide_in_spec_order(capsys):
@@ -87,12 +88,17 @@ def test_default_threshold_keeps_only_the_higher_scoring_box(project, monkeypatc
     def two_boxes(image, phrase):
         if image.size != (1000, 500) or phrase != "pothole":
             return []
-        return [(0.45, (100, 100, 200, 200)), (0.55, (500, 200, 600, 300))]
+        return [
+            Det(0.45, (100, 100, 200, 200), rect_poly((100, 100, 200, 200))),
+            Det(0.55, (500, 200, 600, 300), rect_poly((500, 200, 600, 300))),
+        ]
 
     monkeypatch.chdir(project.root)
     monkeypatch.setattr("anno.detect.Sam3", lambda checkpoint: FakeSam(two_boxes))
     assert cli.main(["mask", "--checkpoint", str(ckpt)]) == 0
-    assert (project.labels / "a.txt").read_text(encoding="utf-8") == "0 0.550000 0.500000 0.100000 0.200000\n"
+    assert (project.masks / "a.txt").read_text(encoding="utf-8") == (
+        "0 0.500000 0.400000 0.600000 0.400000 0.600000 0.600000 0.500000 0.600000\n"
+    )
     assert "Threshold: 0.50 (change with --threshold)" in capsys.readouterr().out
 
 
@@ -218,7 +224,7 @@ def test_recovery_missing_checkpoint(project, monkeypatch, capsys, tmp_path):
     assert "set SAM3_CHECKPOINT" in err
     monkeypatch.setenv("SAM3_CHECKPOINT", str(ckpt))
     assert cli.main(["mask"]) == 0
-    assert (project.labels / "a.txt").exists()
+    assert (project.masks / "a.txt").exists()
 
 
 def test_preview_default_is_five_and_accepts_count(tmp_path, monkeypatch, tmp_path_factory):

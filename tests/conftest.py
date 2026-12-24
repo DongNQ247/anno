@@ -33,6 +33,11 @@ class FakeSam:
         return self.answer(state, phrase)
 
 
+def rect_poly(box):
+    x0, y0, x1, y1 = box
+    return ((float(x0), float(y0)), (float(x1), float(y0)), (float(x1), float(y1)), (float(x0), float(y1)))
+
+
 @pytest.fixture
 def fake_sam():
     return FakeSam()

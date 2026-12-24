@@ -1,4 +1,4 @@
-"""SAM3 on the whole image and its tiles, with the raw boxes cached per image."""
+"""SAM3 on the whole image and its tiles, mask-to-polygon conversion, and per-image mask cache."""
 
 import json
 import pickle
@@ -6,16 +6,43 @@ import struct
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
+import cv2
+import numpy as np
 from PIL import Image, ImageOps
 
 from anno import files
-from anno.geometry import LAYOUTS, Det, is_cut, tiles
+from anno.geometry import LAYOUTS, Det, Point, is_cut, tiles
 from anno.project import Project
 
 if TYPE_CHECKING:
     from sam3.model.sam3_image_processor import Sam3Processor
 
 FLOOR = 0.1
+CACHE_VERSION = 1
+
+
+def polygon(mask: np.ndarray) -> tuple[Point, ...]:
+    """Largest outer contour above 0.5, simplified by at most 1 px; empty if fewer than 3 points or zero area."""
+    array = np.asarray(mask)
+    if array.ndim != 2:
+        raise ValueError(f"mask must be 2D, got shape {array.shape}")
+    binary = (array > 0.5).astype(np.uint8)
+    if binary.size == 0 or not binary.any():
+        return ()
+    contours, _ = cv2.findContours(binary, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    if not contours:
+        return ()
+    contour = max(contours, key=cv2.contourArea)
+    if cv2.contourArea(contour) <= 0:
+        return ()
+    approx = cv2.approxPolyDP(contour, epsilon=1.0, closed=True)
+    if len(approx) < 3 or cv2.contourArea(approx) <= 0:
+        return ()
+    h, w = binary.shape
+    return tuple(
+        (min(max(float(x), 0.0), float(w)), min(max(float(y), 0.0), float(h)))
+        for x, y in approx.reshape(-1, 2)
+    )
 
 
 class Sam3:
@@ -62,8 +89,16 @@ class Sam3:
         with self._autocast():
             processor.reset_all_prompts(state)
             out = processor.set_text_prompt(prompt=phrase, state=state)
-        pairs = zip(out["scores"].float().tolist(), out["boxes"].float().tolist(), strict=True)
-        return [(score, tuple(box)) for score, box in pairs]
+        scores = out["scores"].detach().float().cpu().tolist()
+        boxes = out["boxes"].detach().float().cpu().tolist()
+        masks = out["masks"]
+        dets: list[Det] = []
+        for score, box, raw_mask in zip(scores, boxes, masks, strict=True):
+            cpu_mask = (raw_mask > 0.5).detach().cpu().numpy()
+            array = cpu_mask[0] if cpu_mask.ndim == 3 and cpu_mask.shape[0] == 1 else cpu_mask
+            x1, y1, x2, y2 = box
+            dets.append(Det(float(score), (float(x1), float(y1), float(x2), float(y2)), polygon(array)))
+        return dets
 
 
 def load_image(path: Path) -> Image.Image:
@@ -98,18 +133,18 @@ def write_cache(path: Path, key: list, entries: dict) -> None:
 
 
 def cache_file(p: Project, path: Path, suffix: str) -> Path:
-    """One cache file per image, grouped by the folder that holds its `images` directory."""
-    return p.cache / path.parent.parent.name / f"{path.name}{suffix}"
+    """One mask cache file per image under work/cache/masks/."""
+    return p.cache / "masks" / f"{path.name}{suffix}"
 
 
 def _cache(p: Project, sam, path: Path) -> tuple[Path, list, dict]:
     file = cache_file(p, path, ".json")
-    key = [sam.signature, stamp(path)]
+    key = [CACHE_VERSION, sam.signature, stamp(path)]
     return file, key, read_cache(file, key)
 
 
 def raw(p: Project, sam, path: Path, phrases: set[str]) -> dict[str, list[Det]]:
-    """raw[phrase]: boxes in image pixels across whole image and 2x2 tiles, cut boxes removed, duplicates kept."""
+    """raw[phrase]: detections in image pixels across whole image and 2x2 tiles, cut boxes removed, duplicates kept."""
     file, key, entries = _cache(p, sam, path)
     image = None
     for cols, rows in LAYOUTS:
@@ -124,12 +159,22 @@ def raw(p: Project, sam, path: Path, phrases: set[str]) -> dict[str, list[Det]]:
             x0, y0 = tile[:2]
             state = sam.encode(image.crop(tile))
             for phrase in missing:
-                for score, box in sam.find(state, phrase):
-                    if not is_cut(box, tile, w, h):
-                        found[phrase].append([score, [box[0] + x0, box[1] + y0, box[2] + x0, box[3] + y0]])
+                for det in sam.find(state, phrase):
+                    if not is_cut(det.box, tile, w, h):
+                        shifted_box = [det.box[0] + x0, det.box[1] + y0, det.box[2] + x0, det.box[3] + y0]
+                        shifted_poly = [[px + x0, py + y0] for px, py in det.polygon]
+                        found[phrase].append([det.score, shifted_box, shifted_poly])
         done.update(found)
         write_cache(file, key, entries)
     return {
-        phrase: [(score, tuple(box)) for cols, rows in LAYOUTS for score, box in entries[f"{cols}x{rows}"][phrase]]
+        phrase: [
+            Det(
+                float(score),
+                (float(box[0]), float(box[1]), float(box[2]), float(box[3])),
+                tuple((float(px), float(py)) for px, py in poly),
+            )
+            for cols, rows in LAYOUTS
+            for score, box, poly in entries[f"{cols}x{rows}"][phrase]
+        ]
         for phrase in phrases
     }

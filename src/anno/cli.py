@@ -131,7 +131,7 @@ def main(argv: list[str] | None = None) -> int:
             sam = detect.Sam3(ckpt)
             if args.command == "preview":
                 return run.preview(p, sam, objects, args.count, args.threshold)
-            return run.label(p, sam, objects, args.threshold)
+            return run.mask(p, sam, objects, args.threshold)
         return _error(f"{args.command} is not implemented yet")
     except KeyboardInterrupt:
         return 130
