@@ -272,3 +272,33 @@ def test_cli_rejects_yaml_merge_keys_without_writing(project, monkeypatch, capsy
     assert sam.loads == 0
     assert not list(project.labels.glob("*.txt"))
     assert project.data_yaml.read_bytes() == before
+
+
+def test_cli_box_visual_zip_end_to_end_and_class_guard(project, monkeypatch, capsys):
+    import zipfile
+
+    square_image(project.images / "a.png")
+    project.data_yaml.write_text("names: [pothole]\n", encoding="utf-8")
+    project.masks.mkdir(parents=True, exist_ok=True)
+    project.classes_json.write_text('["pothole"]\n', encoding="utf-8")
+    (project.masks / "a.txt").write_text("0 0.1 0.2 0.3 0.2 0.3 0.6\n", encoding="utf-8")
+    monkeypatch.chdir(project.root)
+
+    assert cli.main(["box"]) == 0
+    assert (project.labels / "a.txt").read_text(encoding="utf-8") == "0 0.200000 0.400000 0.200000 0.400000\n"
+    assert cli.main(["visual"]) == 0
+    assert (project.visual / "index.html").is_file()
+    assert cli.main(["zip"]) == 0
+    with zipfile.ZipFile(project.zip_path) as zf:
+        assert sorted(zf.namelist()) == ["data.yaml", "images/a.png", "labels/a.txt"]
+    assert cli.main(["zip", "--mask"]) == 0
+    with zipfile.ZipFile(project.zip_path) as zf:
+        assert zf.read("labels/a.txt") == b"0 0.1 0.2 0.3 0.2 0.3 0.6\n"
+
+    # Changing data.yaml blocks box, visual and zip.
+    project.data_yaml.write_text("names: [drain]\n", encoding="utf-8")
+    for argv in (["box"], ["box", "--force"], ["visual"], ["zip"], ["zip", "--mask"]):
+        assert cli.main(argv) == 1
+        err = capsys.readouterr().err
+        assert "pothole" in err and "drain" in err
+        assert "restore datasets/data.yaml" in err

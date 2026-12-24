@@ -1,7 +1,8 @@
 import pytest
 
 from anno.geometry import Det
-from anno.labels import read_masks, write_masks
+from anno.labels import box, read_masks, write_masks
+from anno.project import claim_classes
 
 
 def test_write_masks_formats_six_decimals_and_clamps():
@@ -55,3 +56,78 @@ def test_read_masks_reports_file_line_and_reason(tmp_path, content, expected_lin
         read_masks(path, 2)
     msg = str(exc.value)
     assert "broken.txt" in msg and expected_line in msg and reason in msg
+
+
+def test_box_converts_polygon_and_empty_mask(project, capsys):
+    project.masks.mkdir(parents=True, exist_ok=True)
+    claim_classes(project, ["pothole", "manhole"])
+    (project.masks / "a.txt").write_text("0 0.1 0.2 0.3 0.2 0.3 0.6\n1 0.5 0.2 0.7 0.2 0.6 0.4\n", encoding="utf-8")
+    (project.masks / "empty.txt").write_text("", encoding="utf-8")
+
+    assert box(project, ["pothole", "manhole"]) == 0
+    assert (project.labels / "a.txt").read_text(encoding="utf-8") == (
+        "0 0.200000 0.400000 0.200000 0.400000\n"
+        "1 0.600000 0.300000 0.200000 0.200000\n"
+    )
+    assert (project.labels / "empty.txt").read_text(encoding="utf-8") == ""
+    out = capsys.readouterr().out
+    assert "Boxed images: 2" in out
+    assert "  pothole: 1 box" in out
+    assert "  manhole: 1 box" in out
+
+
+def test_box_keeps_edited_label_warns_when_older_and_force_rewrites(project, capsys):
+    import os
+
+    project.masks.mkdir(parents=True, exist_ok=True)
+    claim_classes(project, ["pothole"])
+    mask_file = project.masks / "a.txt"
+    label_file = project.labels / "a.txt"
+    mask_file.write_text("0 0.1 0.2 0.3 0.2 0.3 0.6\n", encoding="utf-8")
+    label_file.write_text("edited\n", encoding="utf-8")
+    os.utime(label_file, (1_000_000, 1_000_000))
+    os.utime(mask_file, (2_000_000, 2_000_000))
+
+    assert box(project, ["pothole"], force=False) == 0
+    assert label_file.read_text(encoding="utf-8") == "edited\n"
+    out = capsys.readouterr().out
+    assert "Already boxed, left unchanged: 1" in out
+    assert "1" in out and "older than" in out.lower() and "--force" in out
+
+    assert box(project, ["pothole"], force=True) == 0
+    assert label_file.read_text(encoding="utf-8") == "0 0.200000 0.400000 0.200000 0.400000\n"
+
+
+def test_box_without_masks_says_run_anno_mask_and_recovery_works(project):
+    with pytest.raises(ValueError, match="anno mask"):
+        box(project, ["pothole"])
+
+    # Following the instruction (creating masks) lets box succeed.
+    project.masks.mkdir(parents=True, exist_ok=True)
+    claim_classes(project, ["pothole"])
+    (project.masks / "a.txt").write_text("0 0.1 0.2 0.3 0.2 0.3 0.6\n", encoding="utf-8")
+    assert box(project, ["pothole"]) == 0
+    assert (project.labels / "a.txt").exists()
+
+
+def test_box_malformed_mask_fails_only_that_image(project, capsys):
+    project.masks.mkdir(parents=True, exist_ok=True)
+    claim_classes(project, ["pothole"])
+    (project.masks / "a.txt").write_text("0 0.1 0.2 0.3 0.2 0.3 0.6\n", encoding="utf-8")
+    (project.masks / "bad.txt").write_text("0 0.1 0.2 0.3 0.2\n", encoding="utf-8")
+    (project.masks / "c.txt").write_text("0 0.2 0.2 0.4 0.2 0.4 0.4\n", encoding="utf-8")
+
+    assert box(project, ["pothole"]) == 1
+    assert (project.labels / "a.txt").exists()
+    assert not (project.labels / "bad.txt").exists()
+    assert (project.labels / "c.txt").exists()
+    err = capsys.readouterr().err
+    assert "bad.txt:1:" in err and "3" in err
+
+
+def test_box_refuses_class_guard_mismatch(project):
+    claim_classes(project, ["pothole"])
+    (project.masks / "a.txt").write_text("", encoding="utf-8")
+    with pytest.raises(ValueError, match="classes.json"):
+        box(project, ["manhole"])
+    assert not (project.labels / "a.txt").exists()

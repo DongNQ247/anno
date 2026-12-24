@@ -5,7 +5,7 @@ import pickle
 import sys
 from pathlib import Path
 
-from anno import check, detect, run
+from anno import check, detect, labels, pack, run, visual
 from anno.project import Project, check_classes, checkpoint_path, init, read_objects
 
 GUIDE = """\
@@ -132,7 +132,13 @@ def main(argv: list[str] | None = None) -> int:
             if args.command == "preview":
                 return run.preview(p, sam, objects, args.count, args.threshold)
             return run.mask(p, sam, objects, args.threshold)
-        return _error(f"{args.command} is not implemented yet")
+        if args.command == "box":
+            return labels.box(p, read_objects(p), force=args.force)
+        if args.command == "visual":
+            return visual.build(p, read_objects(p))
+        if args.command == "zip":
+            return pack.build(p, read_objects(p), masks=args.mask)
+        return _error(f"unknown command: {args.command}")
     except KeyboardInterrupt:
         return 130
     except EOFError as e:
