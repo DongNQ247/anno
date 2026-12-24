@@ -21,6 +21,27 @@ class _GuardError(ValueError):
     pass
 
 
+class CudaBrokenError(RuntimeError):
+    pass
+
+
+def _has_class(error: BaseException, name: str) -> bool:
+    return any(cls.__name__ == name for cls in type(error).__mro__)
+
+
+def _is_cuda_broken(error: Exception) -> bool:
+    return _has_class(error, "AcceleratorError") or (isinstance(error, RuntimeError) and "CUDA error" in str(error))
+
+
+def _is_out_of_memory(error: Exception) -> bool:
+    return _has_class(error, "OutOfMemoryError")
+
+
+def _first_line(error: BaseException) -> str:
+    lines = str(error).splitlines()
+    return lines[0] if lines else type(error).__name__
+
+
 def _check_marker(p: Project, objects: list[str]) -> None:
     if not p.classes_json.exists() and not p.classes_json.is_symlink():
         raise _GuardError(
@@ -48,6 +69,7 @@ def _each(
     objects: list[str],
     threshold: float,
     handle: Callable[[Path, list[tuple[int, Det]], int], None],
+    stop_message: Callable[[str, str], str],
 ) -> tuple[list[str], int, float]:
     start = time.monotonic()
     print("Classes: " + ", ".join(f"{i} = {name}" for i, name in enumerate(objects)), flush=True)
@@ -64,19 +86,37 @@ def _each(
     failed: list[str] = []
     no_polygon = 0
     for n, path in enumerate(paths, 1):
-        try:
-            found = find_objects(p, sam, path, objects, threshold)
-            kept = [(cls, det) for cls, det in found if det.polygon]
-            dropped = len(found) - len(kept)
-            handle(path, kept, dropped)
-            no_polygon += dropped
-            note = f" ({dropped} without polygon)" if dropped else ""
-            print(f"{n}/{len(paths)} {path.name}: {len(kept)} mask{note}", flush=True)
-        except _GuardError:
-            raise
-        except Exception as e:
-            failed.append(path.name)
-            print(f"{n}/{len(paths)} {path.name}: error: {e}", flush=True)
+        for attempt in range(2):
+            retry = False
+            try:
+                found = find_objects(p, sam, path, objects, threshold)
+                kept = [(cls, det) for cls, det in found if det.polygon]
+                dropped = len(found) - len(kept)
+                handle(path, kept, dropped)
+                no_polygon += dropped
+                note = f" ({dropped} without polygon)" if dropped else ""
+                print(f"{n}/{len(paths)} {path.name}: {len(kept)} mask{note}", flush=True)
+                break
+            except _GuardError:
+                raise
+            except Exception as e:
+                if _is_cuda_broken(e):
+                    raise CudaBrokenError(stop_message(path.name, _first_line(e))) from None
+                if attempt == 0 and _is_out_of_memory(e):
+                    retry = True
+                else:
+                    failed.append(path.name)
+                    print(f"{n}/{len(paths)} {path.name}: error: {e}", flush=True)
+                    break
+            if retry:
+                try:
+                    sam.free_memory()
+                except Exception as e:
+                    if _is_cuda_broken(e):
+                        raise CudaBrokenError(stop_message(path.name, _first_line(e))) from None
+                    failed.append(path.name)
+                    print(f"{n}/{len(paths)} {path.name}: error: {e}", flush=True)
+                    break
     return failed, no_polygon, time.monotonic() - start
 
 
@@ -112,7 +152,13 @@ def mask(p: Project, sam, objects: list[str], threshold: float = THRESHOLD) -> i
         else:
             skipped += 1
 
-    failed, _, elapsed = _each(p, sam, pending, objects, threshold, save)
+    def stop_message(name: str, detail: str) -> str:
+        return (
+            f"CUDA stopped working at {name} ({detail}). {done + skipped} of {len(all_images)} images have a mask. "
+            f"Run anno mask again to continue. If it stops at {name} again, move that image out of datasets/images."
+        )
+
+    failed, _, elapsed = _each(p, sam, pending, objects, threshold, save, stop_message)
     print(f"\nMasked images: {done}")
     for i, name in enumerate(objects):
         print(f"  {name}: {count[i]} mask")
@@ -127,8 +173,10 @@ def mask(p: Project, sam, objects: list[str], threshold: float = THRESHOLD) -> i
 def preview(p: Project, sam, objects: list[str], n: int, threshold: float = THRESHOLD) -> int:
     chosen = _images_in(p)[:n]
     p.preview.mkdir(parents=True, exist_ok=True)
+    saved = 0
 
     def draw_one(path: Path, kept: list[tuple[int, Det]], _dropped: int) -> None:
+        nonlocal saved
         image = load_image(path).convert("RGBA")
         overlay = Image.new("RGBA", image.size, (0, 0, 0, 0))
         mask_draw = ImageDraw.Draw(overlay)
@@ -146,8 +194,15 @@ def preview(p: Project, sam, objects: list[str], n: int, threshold: float = THRE
             text = f"{objects[cls]} {det.score:.2f}"
             draw.text((box[0], max(0, box[1] - font.size - 2)), text, fill=color, font=font)
         combined.save(p.preview / path.name)
+        saved += 1
 
-    failed, no_polygon, elapsed = _each(p, sam, chosen, objects, threshold, draw_one)
+    def stop_message(name: str, detail: str) -> str:
+        return (
+            f"CUDA stopped working at {name} ({detail}). {saved} of {len(chosen)} previews were saved. "
+            f"Run anno preview again. If it stops at {name} again, move that image out of datasets/images."
+        )
+
+    failed, no_polygon, elapsed = _each(p, sam, chosen, objects, threshold, draw_one, stop_message)
     print(f"\nPreview images: {p.preview}")
     if no_polygon:
         print(f"Skipped without polygon: {no_polygon}")

@@ -81,6 +81,12 @@ Run `anno box --force`. **It replaces every box file that has a mask file, inclu
 
 You can restore the old `datasets/data.yaml`. To use the new classes instead, stop any `anno mask` that is still running, move `datasets/masks` and `datasets/labels` somewhere else, and run `anno mask` again.
 
+## When the GPU runs out of memory
+
+If an image runs out of GPU memory, `anno` frees GPU memory and tries that image once more. If it fails again, the run continues and lists it at the end under `Failed images`.
+
+If CUDA itself stops working, the run ends right away and keeps the masks already written. Run `anno mask` again to continue from there (or `anno preview` again if you were previewing). If it stops at the same image again, move that image out of `datasets/images`.
+
 ## Results and limits
 
 All three tests below looked for potholes only, so they say nothing about other objects. A detection counts as correct when its IoU with a labeled box is at least 0.5. Mask quality has not been measured, because the test data only has box labels.

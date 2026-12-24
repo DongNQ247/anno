@@ -1,5 +1,6 @@
 """SAM3 on the whole image and its tiles, mask-to-polygon conversion, and per-image mask cache."""
 
+import gc
 import json
 import pickle
 import struct
@@ -74,6 +75,12 @@ class Sam3:
                 raise
             raise RuntimeError(f"cannot read SAM3 checkpoint {self.checkpoint}: check the download") from e
         self._processor = Sam3Processor(model, device=self.device, confidence_threshold=FLOOR)
+
+    def free_memory(self) -> None:
+        gc.collect()
+        import torch
+
+        torch.cuda.empty_cache()
 
     def _autocast(self):
         import torch

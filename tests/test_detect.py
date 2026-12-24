@@ -560,3 +560,13 @@ def test_sam3_load_preserves_non_prefix_runtime_error(tmp_path, monkeypatch, mes
     with pytest.raises(RuntimeError) as exc:
         Sam3(ckpt).load()
     assert str(exc.value) == message and "cannot read SAM3 checkpoint" not in str(exc.value)
+
+
+def test_sam3_free_memory_calls_gc_then_empty_cache(tmp_path, monkeypatch):
+    import gc
+
+    events = []
+    monkeypatch.setattr(gc, "collect", lambda: events.append("gc"))
+    monkeypatch.setattr(torch.cuda, "empty_cache", lambda: events.append("empty_cache"))
+    Sam3(tmp_path / "sam3.pt", device="cpu").free_memory()
+    assert events == ["gc", "empty_cache"]

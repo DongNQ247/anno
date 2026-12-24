@@ -1,6 +1,7 @@
 import shutil
 
 import pytest
+import torch
 from conftest import FakeSam, rect_poly, square_image
 
 from anno import __version__, check, cli
@@ -374,3 +375,27 @@ def test_cli_mask_class_guard_mid_run_exits_1(project, monkeypatch, capsys, tmp_
     assert "pothole" in err and "drain" in err
     assert "stop any anno mask that is still running" in err
     assert sorted(f.name for f in project.masks.iterdir()) == ["classes.json"]
+
+
+def test_cli_mask_broken_cuda_prints_one_error_line_and_exits_1(project, monkeypatch, capsys, tmp_path):
+    square_image(project.images / "a.png")
+    square_image(project.images / "b.png")
+    project.data_yaml.write_text("names: [pothole]\n", encoding="utf-8")
+    ckpt = tmp_path / "sam3.pt"
+    ckpt.write_bytes(b"x")
+
+    class BrokenSam(FakeSam):
+        def encode(self, image):
+            self.encodes += 1
+            raise torch.AcceleratorError("CUDA error: out of memory\nSticky error detected")
+
+    monkeypatch.chdir(project.root)
+    monkeypatch.setattr("anno.detect.Sam3", lambda checkpoint: BrokenSam())
+    assert cli.main(["mask", "--checkpoint", str(ckpt)]) == 1
+    lines = capsys.readouterr().err.strip().splitlines()
+    assert len(lines) == 1
+    assert lines[0] == (
+        "error: CUDA stopped working at a.png (CUDA error: out of memory). "
+        "0 of 2 images have a mask. Run anno mask again to continue. "
+        "If it stops at a.png again, move that image out of datasets/images."
+    )

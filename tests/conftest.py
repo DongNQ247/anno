@@ -13,13 +13,13 @@ def project(tmp_path):
 
 
 class FakeSam:
-    """Detections by (phrase, tile size); `encodes`, `finds` and `loads` count model calls."""
+    """Detections by (phrase, tile size); `encodes`, `finds`, `loads` and `frees` count model calls."""
 
     signature = "fake"
 
     def __init__(self, answer=lambda image, phrase: []):
         self.answer = answer
-        self.encodes = self.finds = self.loads = 0
+        self.encodes = self.finds = self.loads = self.frees = 0
 
     def load(self):
         self.loads += 1
@@ -31,6 +31,9 @@ class FakeSam:
     def find(self, state, phrase):
         self.finds += 1
         return self.answer(state, phrase)
+
+    def free_memory(self):
+        self.frees += 1
 
 
 def rect_poly(box):

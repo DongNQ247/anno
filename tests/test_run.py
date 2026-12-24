@@ -1,9 +1,17 @@
+import gc
+import shutil
+import weakref
+
 import pytest
+import torch
 from conftest import FakeSam, rect_poly, square_image
 from PIL import Image
 
 from anno import run
 from anno.geometry import Det
+
+OOM_TEXT = "CUDA out of memory. Tried to allocate 2.00 GiB"
+BROKEN_TEXT = "CUDA error: out of memory\nSticky error detected"
 
 LINE = "0 0.100000 0.200000 0.150000 0.200000 0.150000 0.300000 0.100000 0.300000\n"
 
@@ -305,3 +313,188 @@ def test_preview_draws_mask_and_box_and_ignores_data_yaml(dataset, capsys):
     before = dataset.data_yaml.read_bytes()
     assert run.preview(dataset, FakeSam(tile_only), ["pothole"], 1) == 0
     assert dataset.data_yaml.read_bytes() == before
+
+
+def _mask_stop_text(name: str, detail: str, done: int, total: int) -> str:
+    return (
+        f"CUDA stopped working at {name} ({detail}). {done} of {total} images have a mask. "
+        f"Run anno mask again to continue. If it stops at {name} again, move that image out of datasets/images."
+    )
+
+
+def _preview_stop_text(name: str, detail: str, saved: int, total: int) -> str:
+    return (
+        f"CUDA stopped working at {name} ({detail}). {saved} of {total} previews were saved. "
+        f"Run anno preview again. If it stops at {name} again, move that image out of datasets/images."
+    )
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        torch.AcceleratorError(BROKEN_TEXT),
+        RuntimeError(BROKEN_TEXT),
+    ],
+)
+def test_broken_cuda_stops_at_once(dataset, error):
+    class BrokenSam(FakeSam):
+        def encode(self, image):
+            self.encodes += 1
+            raise error
+
+    sam = BrokenSam(finds_square)
+    with pytest.raises(run.CudaBrokenError) as exc:
+        run.mask(dataset, sam, ["pothole"])
+    assert sam.encodes == 1
+    assert not list(dataset.masks.glob("*.txt"))
+    assert str(exc.value) == _mask_stop_text("a.png", "CUDA error: out of memory", 0, 4)
+
+
+def test_run_again_after_broken_cuda_continues(dataset):
+    class FailOnB(FakeSam):
+        def encode(self, image):
+            self.encodes += 1
+            if self.encodes == 6:
+                raise torch.AcceleratorError(BROKEN_TEXT)
+            return image
+
+    with pytest.raises(run.CudaBrokenError) as exc:
+        run.mask(dataset, FailOnB(finds_square), ["pothole"])
+    assert str(exc.value) == _mask_stop_text("b.png", "CUDA error: out of memory", 1, 4)
+    a_before = mask_of(dataset, "a.png").read_bytes()
+    a_mtime = mask_of(dataset, "a.png").stat().st_mtime_ns
+
+    resumed = FakeSam(finds_square)
+    assert run.mask(dataset, resumed, ["pothole"]) == 0
+    for name in ("a.png", "b.png", "c.png", "empty.png"):
+        assert mask_of(dataset, name).exists()
+    assert mask_of(dataset, "a.png").read_bytes() == a_before
+    assert mask_of(dataset, "a.png").stat().st_mtime_ns == a_mtime
+
+
+def test_moving_the_bad_image_out_lets_the_run_finish(dataset, tmp_path):
+    Image.new("RGB", (1000, 500), "red").save(dataset.images / "b.png")
+
+    class FailOnRed(FakeSam):
+        def encode(self, image):
+            self.encodes += 1
+            if image.getpixel((0, 0)) == (255, 0, 0):
+                raise torch.AcceleratorError(BROKEN_TEXT)
+            return image
+
+    with pytest.raises(run.CudaBrokenError) as exc:
+        run.mask(dataset, FailOnRed(finds_square), ["pothole"])
+    assert str(exc.value) == _mask_stop_text("b.png", "CUDA error: out of memory", 1, 4)
+
+    moved = tmp_path / "b.png"
+    shutil.move(str(dataset.images / "b.png"), str(moved))
+    assert run.mask(dataset, FailOnRed(finds_square), ["pothole"]) == 0
+    assert sorted(p.name for p in dataset.masks.glob("*.txt")) == ["a.txt", "c.txt", "empty.txt"]
+
+
+def test_out_of_memory_once_is_retried(dataset, capsys):
+    def oom_once(image, phrase):
+        if sam.frees == 0:
+            raise torch.OutOfMemoryError(OOM_TEXT)
+        return finds_square(image, phrase)
+
+    sam = FakeSam(oom_once)
+    assert run.mask(dataset, sam, ["pothole"]) == 0
+    assert sam.frees == 1
+    assert mask_of(dataset, "a.png").read_text(encoding="utf-8") == LINE
+    out = capsys.readouterr().out
+    assert "Failed images: 0" in out
+
+
+def test_out_of_memory_twice_fails_only_that_image(dataset, capsys):
+    Image.new("RGB", (1000, 500), "red").save(dataset.images / "a.png")
+
+    def always_oom_on_red(image, phrase):
+        if image.getpixel((0, 0)) == (255, 0, 0):
+            raise torch.OutOfMemoryError(OOM_TEXT)
+        return finds_square(image, phrase)
+
+    sam = FakeSam(always_oom_on_red)
+    assert run.mask(dataset, sam, ["pothole"]) == 1
+    assert sam.frees == 1
+    assert not mask_of(dataset, "a.png").exists()
+    for name in ("b.png", "c.png", "empty.png"):
+        assert mask_of(dataset, name).exists()
+    out = capsys.readouterr().out
+    assert "Failed images: 1\n  a.png\n" in out
+
+
+def test_failed_frames_are_released_before_memory_is_freed(dataset):
+    class Holder:
+        pass
+
+    refs = []
+    released_when_freed = []
+
+    class RecordingSam(FakeSam):
+        def find(self, state, phrase):
+            self.finds += 1
+            if self.frees == 0:
+                local_tensor = Holder()
+                refs.append(weakref.ref(local_tensor))
+                raise torch.OutOfMemoryError(OOM_TEXT)
+            return finds_square(state, phrase)
+
+        def free_memory(self):
+            self.frees += 1
+            gc.collect()
+            released_when_freed.append(refs[-1]() is None)
+
+    sam = RecordingSam()
+    assert run.mask(dataset, sam, ["pothole"]) == 0
+    assert sam.frees == 1
+    assert released_when_freed == [True]
+
+
+def test_cuda_breaking_during_retry_stops(dataset):
+    def oom_then_broken(image, phrase):
+        if sam.frees == 0:
+            raise torch.OutOfMemoryError(OOM_TEXT)
+        raise torch.AcceleratorError(BROKEN_TEXT)
+
+    sam = FakeSam(oom_then_broken)
+    with pytest.raises(run.CudaBrokenError) as exc:
+        run.mask(dataset, sam, ["pothole"])
+    assert sam.frees == 1
+    assert sam.encodes == 2  # a.png encoded once before OOM, once during retry; b.png never encoded
+    assert not list(dataset.masks.glob("*.txt"))
+    assert str(exc.value) == _mask_stop_text("a.png", "CUDA error: out of memory", 0, 4)
+
+
+def test_cuda_breaking_while_freeing_stops(dataset):
+    class BrokenOnFreeSam(FakeSam):
+        def find(self, state, phrase):
+            self.finds += 1
+            raise torch.OutOfMemoryError(OOM_TEXT)
+
+        def free_memory(self):
+            self.frees += 1
+            raise torch.AcceleratorError(BROKEN_TEXT)
+
+    sam = BrokenOnFreeSam()
+    with pytest.raises(run.CudaBrokenError) as exc:
+        run.mask(dataset, sam, ["pothole"])
+    assert sam.frees == 1
+    assert sam.encodes == 1
+    assert not list(dataset.masks.glob("*.txt"))
+    assert str(exc.value) == _mask_stop_text("a.png", "CUDA error: out of memory", 0, 4)
+
+
+def test_preview_stops_on_broken_cuda(dataset):
+    class FailOnB(FakeSam):
+        def encode(self, image):
+            self.encodes += 1
+            if self.encodes == 6:
+                raise torch.AcceleratorError(BROKEN_TEXT)
+            return image
+
+    with pytest.raises(run.CudaBrokenError) as exc:
+        run.preview(dataset, FailOnB(finds_square), ["pothole"], 4)
+    assert str(exc.value) == _preview_stop_text("b.png", "CUDA error: out of memory", 1, 4)
+    assert (dataset.preview / "a.png").exists()
+    assert not (dataset.preview / "c.png").exists()
