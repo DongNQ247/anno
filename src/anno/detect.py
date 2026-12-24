@@ -36,12 +36,13 @@ def polygon(mask: np.ndarray) -> tuple[Point, ...]:
     if cv2.contourArea(contour) <= 0:
         return ()
     approx = cv2.approxPolyDP(contour, epsilon=1.0, closed=True)
-    if len(approx) < 3 or cv2.contourArea(approx) <= 0:
+    chosen = approx if len(approx) >= 3 and cv2.contourArea(approx) > 0 else contour
+    if len(chosen) < 3 or cv2.contourArea(chosen) <= 0:
         return ()
     h, w = binary.shape
     return tuple(
         (min(max(float(x), 0.0), float(w)), min(max(float(y), 0.0), float(h)))
-        for x, y in approx.reshape(-1, 2)
+        for x, y in chosen.reshape(-1, 2)
     )
 
 
@@ -86,19 +87,26 @@ class Sam3:
 
     def find(self, state: dict, phrase: str) -> list[Det]:
         processor = cast("Sam3Processor", self._processor)
-        with self._autocast():
+        out: dict | None = None
+        try:
+            with self._autocast():
+                processor.reset_all_prompts(state)
+                out = processor.set_text_prompt(prompt=phrase, state=state)
+            scores = out["scores"].detach().float().cpu().tolist()
+            boxes = out["boxes"].detach().float().cpu().tolist()
+            dets: list[Det] = []
+            for score, box, raw_mask in zip(scores, boxes, out["masks"], strict=True):
+                try:
+                    cpu_mask = (raw_mask > 0.5).detach().cpu().numpy()
+                finally:
+                    del raw_mask
+                array = cpu_mask[0] if cpu_mask.ndim == 3 and cpu_mask.shape[0] == 1 else cpu_mask
+                x1, y1, x2, y2 = box
+                dets.append(Det(float(score), (float(x1), float(y1), float(x2), float(y2)), polygon(array)))
+            return dets
+        finally:
+            del out
             processor.reset_all_prompts(state)
-            out = processor.set_text_prompt(prompt=phrase, state=state)
-        scores = out["scores"].detach().float().cpu().tolist()
-        boxes = out["boxes"].detach().float().cpu().tolist()
-        masks = out["masks"]
-        dets: list[Det] = []
-        for score, box, raw_mask in zip(scores, boxes, masks, strict=True):
-            cpu_mask = (raw_mask > 0.5).detach().cpu().numpy()
-            array = cpu_mask[0] if cpu_mask.ndim == 3 and cpu_mask.shape[0] == 1 else cpu_mask
-            x1, y1, x2, y2 = box
-            dets.append(Det(float(score), (float(x1), float(y1), float(x2), float(y2)), polygon(array)))
-        return dets
 
 
 def load_image(path: Path) -> Image.Image:
@@ -158,12 +166,15 @@ def raw(p: Project, sam, path: Path, phrases: set[str]) -> dict[str, list[Det]]:
         for tile in tiles(w, h, cols, rows):
             x0, y0 = tile[:2]
             state = sam.encode(image.crop(tile))
-            for phrase in missing:
-                for det in sam.find(state, phrase):
-                    if not is_cut(det.box, tile, w, h):
-                        shifted_box = [det.box[0] + x0, det.box[1] + y0, det.box[2] + x0, det.box[3] + y0]
-                        shifted_poly = [[px + x0, py + y0] for px, py in det.polygon]
-                        found[phrase].append([det.score, shifted_box, shifted_poly])
+            try:
+                for phrase in missing:
+                    for det in sam.find(state, phrase):
+                        if not is_cut(det.box, tile, w, h):
+                            shifted_box = [det.box[0] + x0, det.box[1] + y0, det.box[2] + x0, det.box[3] + y0]
+                            shifted_poly = [[px + x0, py + y0] for px, py in det.polygon]
+                            found[phrase].append([det.score, shifted_box, shifted_poly])
+            finally:
+                del state
         done.update(found)
         write_cache(file, key, entries)
     return {

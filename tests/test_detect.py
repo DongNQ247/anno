@@ -74,7 +74,27 @@ def test_polygon_simplifies_within_one_pixel():
     assert all(0 <= x <= 200 and 0 <= y <= 200 for x, y in poly)
 
 
-def test_sam3_find_converts_masks_on_cpu_and_returns_plain_dets(tmp_path):
+@pytest.mark.parametrize(
+    "y0, y1, x0, x1",
+    [
+        (10, 12, 10, 40),  # 2x30 strip
+        (10, 12, 10, 12),  # 2x2 square
+    ],
+)
+def test_polygon_falls_back_to_unsimplified_contour_when_approx_collapses(y0, y1, x0, x1):
+    mask = np.zeros((50, 50), dtype=np.float32)
+    mask[y0:y1, x0:x1] = 1.0
+    poly = polygon(mask)
+    assert len(poly) == 4
+    assert set(poly) == {
+        (float(x0), float(y0)),
+        (float(x1 - 1), float(y0)),
+        (float(x1 - 1), float(y1 - 1)),
+        (float(x0), float(y1 - 1)),
+    }
+
+
+def test_sam3_find_converts_masks_on_cpu_clears_state_and_returns_plain_dets(tmp_path):
     cpu_calls = []
 
     class SpyTensor:
@@ -100,12 +120,6 @@ def test_sam3_find_converts_masks_on_cpu_and_returns_plain_dets(tmp_path):
 
     mask_tensor = torch.zeros((2, 1, 60, 80), dtype=torch.bfloat16)
     mask_tensor[0, 0, 10:30, 20:50] = 0.9
-    # Second mask is empty -> empty polygon
-    out = {
-        "scores": torch.tensor([0.9, 0.7], dtype=torch.bfloat16),
-        "boxes": torch.tensor([[20.0, 10.0, 50.0, 30.0], [1.0, 1.0, 5.0, 5.0]], dtype=torch.bfloat16),
-        "masks": SpyTensor(mask_tensor),
-    }
 
     class FakeProcessor:
         def __init__(self):
@@ -113,15 +127,25 @@ def test_sam3_find_converts_masks_on_cpu_and_returns_plain_dets(tmp_path):
 
         def reset_all_prompts(self, state):
             self.resets += 1
+            for key in ("geometric_prompt", "boxes", "masks", "masks_logits", "scores"):
+                state.pop(key, None)
 
         def set_text_prompt(self, prompt, state):
             assert prompt == "pothole"
-            return out
+            state["masks_logits"] = SpyTensor(mask_tensor)
+            state["masks"] = SpyTensor(mask_tensor)
+            state["boxes"] = torch.tensor([[20.0, 10.0, 50.0, 30.0], [1.0, 1.0, 5.0, 5.0]], dtype=torch.bfloat16)
+            state["scores"] = torch.tensor([0.9, 0.7], dtype=torch.bfloat16)
+            return state
 
     sam = Sam3(tmp_path / "sam3.pt", device="cpu")
-    sam._processor = FakeProcessor()
-    dets = sam.find({}, "pothole")
+    processor = FakeProcessor()
+    sam._processor = processor
+    state = {"backbone_out": {}}
+    dets = sam.find(state, "pothole")
     assert len(cpu_calls) == 2
+    assert processor.resets == 2
+    assert not any(key in state for key in ("masks_logits", "masks", "boxes", "scores"))
     assert len(dets) == 2
     assert isinstance(dets[0], Det)
     assert isinstance(dets[0].score, float)
@@ -129,6 +153,78 @@ def test_sam3_find_converts_masks_on_cpu_and_returns_plain_dets(tmp_path):
     assert set(dets[0].polygon) == {(20.0, 10.0), (49.0, 10.0), (49.0, 29.0), (20.0, 29.0)}
     assert dets[1].polygon == ()
     assert all(type(coord) is float for pt in dets[0].polygon for coord in pt)
+
+
+def test_sam3_find_clears_state_on_conversion_failure(tmp_path, monkeypatch):
+    mask_tensor = torch.zeros((1, 1, 10, 10), dtype=torch.float32)
+
+    class FakeProcessor:
+        def __init__(self):
+            self.resets = 0
+
+        def reset_all_prompts(self, state):
+            self.resets += 1
+            for key in ("geometric_prompt", "boxes", "masks", "masks_logits", "scores"):
+                state.pop(key, None)
+
+        def set_text_prompt(self, prompt, state):
+            state["masks_logits"] = mask_tensor
+            state["masks"] = mask_tensor
+            state["boxes"] = torch.tensor([[0.0, 0.0, 5.0, 5.0]], dtype=torch.float32)
+            state["scores"] = torch.tensor([0.9], dtype=torch.float32)
+            return state
+
+    def boom(_mask):
+        raise ValueError("bad mask")
+
+    monkeypatch.setattr("anno.detect.polygon", boom)
+    sam = Sam3(tmp_path / "sam3.pt", device="cpu")
+    processor = FakeProcessor()
+    sam._processor = processor
+    state = {"backbone_out": {}}
+    with pytest.raises(ValueError, match="bad mask"):
+        sam.find(state, "pothole")
+    assert processor.resets == 2
+    assert not any(key in state for key in ("masks_logits", "masks", "boxes", "scores"))
+
+
+def test_raw_releases_tile_state_before_next_encode(project, image_file):
+    events = []
+
+    class TrackedState:
+        def __init__(self, idx):
+            self.idx = idx
+
+        def __del__(self):
+            events.append(f"del-{self.idx}")
+
+    class TrackingSam:
+        signature = "track"
+
+        def __init__(self):
+            self.count = 0
+
+        def encode(self, image):
+            self.count += 1
+            events.append(f"enc-{self.count}")
+            return TrackedState(self.count)
+
+        def find(self, state, phrase):
+            return []
+
+    raw(project, TrackingSam(), image_file, {"a"})
+    assert events == [
+        "enc-1",
+        "del-1",
+        "enc-2",
+        "del-2",
+        "enc-3",
+        "del-3",
+        "enc-4",
+        "del-4",
+        "enc-5",
+        "del-5",
+    ]
 
 
 def test_raw_encodes_once_per_tile_and_caches(project, fake_sam, image_file):
