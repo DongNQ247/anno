@@ -68,6 +68,23 @@ def test_invalid_option_values_exit_2(argv):
     assert exc.value.code == 2
 
 
+def test_default_threshold_keeps_only_the_higher_scoring_box(project, monkeypatch, capsys, tmp_path):
+    square_image(project.images / "a.png")
+    ckpt = tmp_path / "sam3.pt"
+    ckpt.write_bytes(b"x")
+
+    def two_boxes(image, phrase):
+        if image.size != (1000, 500) or phrase != "pothole":
+            return []
+        return [(0.45, (100, 100, 200, 200)), (0.55, (500, 200, 600, 300))]
+
+    monkeypatch.chdir(project.root)
+    monkeypatch.setattr("sam3_find.detect.Sam3", lambda checkpoint: FakeSam(two_boxes))
+    assert cli.main(["pothole", "--checkpoint", str(ckpt)]) == 0
+    assert (project.labels / "a.txt").read_text(encoding="utf-8") == "0 0.550000 0.500000 0.100000 0.200000\n"
+    assert "Threshold: 0.50 (change with --threshold)" in capsys.readouterr().out
+
+
 def test_missing_images_and_checkpoint_give_one_error_line_and_exit_1(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
     assert cli.main(["pothole"]) == 1

@@ -13,7 +13,7 @@ from sam3_find.detect import image_size, load_image, raw
 from sam3_find.geometry import Det, cross_class, merge
 from sam3_find.project import Project, claim_classes
 
-THRESHOLD = 0.4
+THRESHOLD = 0.5
 
 
 def find_objects(p: Project, sam, path: Path, objects: list[str], threshold: float) -> list[tuple[int, Det]]:

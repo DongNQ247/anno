@@ -44,7 +44,7 @@ sam3-find [-h] [--threshold THRESHOLD] [--preview N]
 ```
 
 - `OBJECT`: tên đối tượng cần tìm, đồng thời là tên class và cụm từ gửi cho SAM3; thứ tự là class id (`0`, `1`, ...). Không được để trống hoặc trùng tên khi bỏ qua hoa thường.
-- `--threshold THRESHOLD`: score thấp nhất để giữ box, từ `0.1` đến `1` (mặc định `0.4`).
+- `--threshold THRESHOLD`: score thấp nhất để giữ box, từ `0.1` đến `1` (mặc định `0.5`). Ngưỡng thấp hơn như `0.4` giúp giảm số đối tượng bị bỏ sót nhưng làm tăng số box sai.
 - `--preview N`: vẽ box lên `N` ảnh đầu trong `work/preview/`, không tạo label và không kiểm tra hay ghi `datasets/data.yaml`.
 - `--checkpoint PATH`: đường dẫn tới `sam3.pt`; hỗ trợ mở rộng `~`. Nếu không truyền, công cụ đọc biến môi trường `SAM3_CHECKPOINT`. Công cụ không đọc file `.env`.
 - `--check`: kiểm tra GPU, checkpoint và thư mục `datasets/images/`. Không dùng chung với `OBJECT` hoặc `--preview`.
@@ -78,7 +78,7 @@ Cache trong `work/cache/` được giữ nguyên và tái sử dụng, nên lư�
 
 ## Kết quả đo và giới hạn
 
-Đo trên 100 ảnh đường chưa dùng khi chọn cụm từ (94 ổ gà, IoU ≥ 0,5, threshold `0.4`):
+Lần đo đầu dùng 100 ảnh đường chưa dùng khi chọn cụm từ, với 94 ổ gà và IoU ≥ 0,5. Hai dòng đầu dùng ngưỡng `0.4`.
 
 | Cấu hình | Đúng | Sai | F1 |
 |---|---:|---:|---:|
@@ -87,7 +87,18 @@ Cache trong `work/cache/` được giữ nguyên và tái sử dụng, nên lư�
 | 4 cụm từ + judge Gemini, threshold tối ưu (`0.7`) | 54 | 20 | 0,64 |
 | Một cụm từ `pothole`, threshold tối ưu (`0.5`) | 61 | 26 | 0,67 |
 
-Hai dòng threshold tối ưu được chọn trên chính bộ ảnh kiểm tra nên chỉ mang tính gợi ý, chưa phải bằng chứng tổng quát. Số liệu mới đo trên một loại đối tượng và một bộ dữ liệu.
+Hai ngưỡng tối ưu trong bảng trên được chọn trên chính tập ảnh dùng để tính kết quả, nên F1 ở hai cấu hình này chỉ mang tính tham khảo.
+
+Lần đo thứ hai dùng 100 ảnh chưa từng được sử dụng trước đó, với 108 ổ gà, IoU ≥ 0,5 và một cụm từ `pothole`. Cả hai ngưỡng được ấn định trước khi chạy.
+
+| Ngưỡng | Đúng | Sai | Bỏ sót | F1 |
+|---|---:|---:|---:|---:|
+| `0.4` | 80 | 82 | 28 | 0,59 |
+| `0.5` | 72 | 41 | 36 | 0,65 |
+
+Cả hai lần đo chỉ đánh giá đối tượng ổ gà.
+
+Trên RTX 3050 Laptop 4 GB, với một cụm từ và ảnh kích thước khoảng 3680 × 2760 pixel, thời gian xử lý mỗi ảnh có trung vị 10 giây, trung bình 11,4 giây và tối đa 31 giây. Các số liệu này chưa tính thời gian nạp mô hình.
 
 ## Công cụ đánh giá
 

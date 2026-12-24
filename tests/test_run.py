@@ -27,7 +27,7 @@ def dataset(project):
 def test_label_never_overwrites_and_writes_empty(dataset, capsys):
     dataset.data_yaml.write_text("names: [pothole, manhole cover]\n", encoding="utf-8")
     label_of(dataset, "a.png").write_text("keep\n", encoding="utf-8")
-    assert run.label(dataset, FakeSam(finds_square), ["pothole", "manhole cover"]) == 0
+    assert run.label(dataset, FakeSam(finds_square), ["pothole", "manhole cover"], threshold=0.4) == 0
     assert label_of(dataset, "a.png").read_text(encoding="utf-8") == "keep\n"
     assert label_of(dataset, "b.png").read_text(encoding="utf-8") == LINE
     assert label_of(dataset, "empty.png").read_text(encoding="utf-8") == ""
@@ -89,11 +89,11 @@ def test_threshold_decides_which_boxes_are_kept(dataset, threshold, kept):
     assert label_of(dataset, "a.png").read_text(encoding="utf-8") == (LINE if kept else "")
 
 
-def test_default_threshold_is_0_4(dataset):
+def test_explicit_threshold_keeps_box_at_0_4(dataset):
     def weak(image, phrase):
         return [(0.4, box) for _, box in finds_square(image, phrase)]
 
-    assert run.label(dataset, FakeSam(weak), ["pothole"]) == 0
+    assert run.label(dataset, FakeSam(weak), ["pothole"], threshold=0.4) == 0
     assert label_of(dataset, "a.png").read_text(encoding="utf-8") == LINE
 
 
