@@ -697,3 +697,12 @@ def test_no_detection_gives_empty_list(tmp_path, monkeypatch):
     sam._processor = _processor_class()(model, device="cpu", confidence_threshold=FLOOR)
     assert sam.find({"backbone_out": {}, "original_height": 1200, "original_width": 1600}, "pothole") == []
     assert calls == []
+
+
+def test_sam3_load_uses_lazy_mask_processor(tmp_path, monkeypatch):
+    ckpt = tmp_path / "sam3.pt"
+    ckpt.write_bytes(b"ok")
+    _install_fake_sam3(monkeypatch, builder=lambda *a, **kw: object())
+    sam = Sam3(ckpt, device="cpu")
+    sam.load()
+    assert "_forward_grounding" in type(sam._processor).__dict__

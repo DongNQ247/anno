@@ -330,13 +330,14 @@ def _preview_stop_text(name: str, detail: str, saved: int, total: int) -> str:
 
 
 @pytest.mark.parametrize(
-    "error",
+    "error, detail",
     [
-        torch.AcceleratorError(BROKEN_TEXT),
-        RuntimeError(BROKEN_TEXT),
+        (torch.AcceleratorError(BROKEN_TEXT), "CUDA error: out of memory"),
+        (RuntimeError(BROKEN_TEXT), "CUDA error: out of memory"),
+        (torch.AcceleratorError("device lost"), "device lost"),
     ],
 )
-def test_broken_cuda_stops_at_once(dataset, error):
+def test_broken_cuda_stops_at_once(dataset, error, detail):
     class BrokenSam(FakeSam):
         def encode(self, image):
             self.encodes += 1
@@ -347,11 +348,11 @@ def test_broken_cuda_stops_at_once(dataset, error):
         run.mask(dataset, sam, ["pothole"])
     assert sam.encodes == 1
     assert not list(dataset.masks.glob("*.txt"))
-    assert str(exc.value) == _mask_stop_text("a.png", "CUDA error: out of memory", 0, 4)
+    assert str(exc.value) == _mask_stop_text("a.png", detail, 0, 4)
 
 
 def test_run_again_after_broken_cuda_continues(dataset):
-    class FailOnB(FakeSam):
+    class FailOnSixthEncode(FakeSam):
         def encode(self, image):
             self.encodes += 1
             if self.encodes == 6:
@@ -359,10 +360,14 @@ def test_run_again_after_broken_cuda_continues(dataset):
             return image
 
     with pytest.raises(run.CudaBrokenError) as exc:
-        run.mask(dataset, FailOnB(finds_square), ["pothole"])
+        run.mask(dataset, FailOnSixthEncode(finds_square), ["pothole"])
     assert str(exc.value) == _mask_stop_text("b.png", "CUDA error: out of memory", 1, 4)
     a_before = mask_of(dataset, "a.png").read_bytes()
     a_mtime = mask_of(dataset, "a.png").stat().st_mtime_ns
+
+    with pytest.raises(run.CudaBrokenError) as exc:
+        run.mask(dataset, FailOnSixthEncode(finds_square), ["pothole"])
+    assert str(exc.value) == _mask_stop_text("c.png", "CUDA error: out of memory", 2, 4)
 
     resumed = FakeSam(finds_square)
     assert run.mask(dataset, resumed, ["pothole"]) == 0
