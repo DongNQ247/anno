@@ -43,7 +43,7 @@ anno zip
 | `anno preview [N]` | Draws masks and boxes on the first `N` images (default `5`) and saves them in `work/preview/`. Writes no masks or labels. |
 | `anno mask` | Finds the objects and writes `datasets/masks/<image-name>.txt`. Images that already have a mask file are skipped. |
 | `anno box [--force]` | Writes `datasets/labels/<image-name>.txt`, using the smallest rectangle around each mask. Existing label files are kept unless you pass `--force`. Without it, the command tells you how many boxes are older than their masks. |
-| `anno visual` | Writes `work/visual/index.html`, a page (in Vietnamese) that shows masks and any boxes. You can switch masks, boxes and each class on or off, and filter images with or without objects. |
+| `anno visual` | Writes `work/visual/index.html`, a page that shows masks and any boxes. You can switch masks, boxes and each class on or off, and filter images with or without objects. |
 | `anno zip [--mask]` | Packs `images/`, `labels/` and an exact copy of `data.yaml` into `dataset.zip`. With `--mask`, `labels/` holds the polygons instead of the boxes. Images without a label file (or a mask file, with `--mask`) are left out and counted. If packing fails, the previous zip is kept. |
 
 Shared options:

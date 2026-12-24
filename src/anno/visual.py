@@ -1,4 +1,4 @@
-"""Render masks and optional boxes as a Vietnamese standalone HTML review page."""
+"""Render masks and optional boxes as a standalone HTML review page."""
 
 import html
 import os
@@ -45,7 +45,7 @@ function show(){
     e.hidden=!ok;
     n+=ok;
   });
-  document.querySelector('#n').textContent=n+' ảnh';
+  document.querySelector('#n').textContent=n+(n===1?' image':' images');
 }
 document.querySelector('#view').onchange=show;
 show();
@@ -103,11 +103,13 @@ def build(p: Project, objects: list[str]) -> int:
         safe_stem = html.escape(img_path.stem, quote=True)
         rel = _url(os.path.relpath(img_path, p.visual).replace(os.sep, "/"))
         count_any = len(polygons) + len(boxes)
-        note = f"{len(polygons)} mask, {len(boxes)} box" if polygons or boxes else "không có đối tượng"
+        mask_count = f"{len(polygons)} {'mask' if len(polygons) == 1 else 'masks'}"
+        box_count = f"{len(boxes)} {'box' if len(boxes) == 1 else 'boxes'}"
+        note = f"{mask_count}, {box_count}" if count_any else "No objects"
         articles.append(
             f'<article id="{safe_stem}" data-any="{count_any}">'
             f"<h2>{html.escape(img_path.name)}<span>{html.escape(note)}</span></h2>"
-            f'<a class="full" href="{rel}" target="_blank" title="Mở ảnh gốc">'
+            f'<a class="full" href="{rel}" target="_blank" title="Open original image">'
             f'<img loading="lazy" width="{w}" height="{h}" style="height:auto" src="{rel}" alt="{safe_stem}">'
             f'<svg viewBox="0 0 {w} {h}">{"".join(shapes)}</svg></a></article>'
         )
@@ -121,19 +123,22 @@ def build(p: Project, objects: list[str]) -> int:
         for i, name in enumerate(objects)
     )
     title = html.escape(f"{p.root.name} ({', '.join(objects)})")
+    image_count = f"{len(articles)} {'image' if len(articles) == 1 else 'images'}"
+    mask_count = f"{total_masks} {'mask' if total_masks == 1 else 'masks'}"
+    box_count = f"{total_boxes} {'box' if total_boxes == 1 else 'boxes'}"
     page = (
-        f'<!DOCTYPE html><html lang="vi"><meta charset="utf-8"><meta name="viewport" content="width=device-width">'
+        f'<!DOCTYPE html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">'
         f"<title>{title}</title><style>{CSS}{hide_css}</style><body>"
-        f"<header><h1>{title}, {len(articles)} ảnh</h1>"
-        f"<p>{total_masks} mask, {total_boxes} box. Bấm ảnh để mở ảnh gốc.</p>"
+        f"<header><h1>{title}, {image_count}</h1>"
+        f"<p>{mask_count}, {box_count}. Click an image to open the original.</p>"
         f'<div class="controls">'
-        f'<label><input type="checkbox" checked value="mask">Hiện mask</label>'
-        f'<label><input type="checkbox" checked value="box">Hiện box</label>'
+        f'<label><input type="checkbox" checked value="mask">Show masks</label>'
+        f'<label><input type="checkbox" checked value="box">Show boxes</label>'
         f"{class_checks}"
         f'<select id="view">'
-        f'<option value="all">Tất cả ảnh</option>'
-        f'<option value="with">Ảnh có đối tượng</option>'
-        f'<option value="without">Ảnh không có đối tượng</option>'
+        f'<option value="all">All images</option>'
+        f'<option value="with">Images with objects</option>'
+        f'<option value="without">Images without objects</option>'
         f'</select><span id="n"></span></div></header>'
         f'<main>{"".join(articles)}</main><script>{JS}</script></body></html>'
     )

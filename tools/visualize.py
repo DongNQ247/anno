@@ -14,7 +14,7 @@ from anno import files
 from anno.detect import load_image
 from anno.geometry import Box, iou
 
-NAME = {"tp": "đúng", "fp": "sai", "ign": "trùng bỏ qua", "miss": "bỏ sót"}
+NAME = {"tp": "correct", "fp": "wrong", "ign": "ignored", "miss": "missed"}
 
 CSS = """
 :root{--tp:#1fbf6b;--fp:#ff4d4d;--miss:#ffc21a;--ign:#8fb4ff}
@@ -46,7 +46,7 @@ function show(){const v=document.querySelector('#view').value,o=document.querySe
  const a=$('article');
  a.sort((x,y)=>o=='name'?x.id.localeCompare(y.id):y.dataset[o]-x.dataset[o]||x.id.localeCompare(y.id));
  a.forEach(e=>{const ok=v=='all'||(v=='none'?e.dataset.any==0:e.dataset[v]>0);e.hidden=!ok;n+=ok;main.append(e)});
- document.querySelector('#n').textContent=n+' ảnh'}
+ document.querySelector('#n').textContent=n+(n===1?' image':' images')}
 $('select').forEach(s=>s.onchange=()=>{show();scrollTo(0,0)});show();
 """
 
@@ -135,7 +135,7 @@ def build(project: Path, truth: Path, out: Path, ignore: list[str] | None = None
         stem = image_path.stem
         safe_stem = html.escape(stem)
         n = {k: sum(r[0] == k for r in rows) for k in NAME}
-        note = ", ".join(f"{n[k]} {NAME[k]}" for k in NAME if n[k]) or "không có box"
+        note = ", ".join(f"{n[k]} {NAME[k]} {'box' if n[k] == 1 else 'boxes'}" for k in NAME if n[k]) or "No boxes"
         crops = ""
         for i, (kind, _b, s, source, rel) in enumerate(rows):
             text = NAME[kind].capitalize() + (f" · {s:.2f}" if s is not None else "")
@@ -151,7 +151,7 @@ def build(project: Path, truth: Path, out: Path, ignore: list[str] | None = None
             f'<article id="{safe_stem}" data-any="{len(rows)}" '
             + " ".join(f'data-{k}="{n[k]}"' for k in NAME)
             + f"><h2>{safe_stem}<span>{html.escape(note)}</span></h2>"
-            + f'<a class="full" href="{href}" target="_blank" title="Mở ảnh gốc">'
+            + f'<a class="full" href="{href}" target="_blank" title="Open original image">'
             + f'<img loading="lazy" width="{w}" height="{h}" style="height:auto" src="{img_src}" '
             + f'alt="{safe_stem}">'
             + f'<svg viewBox="0 0 {w} {h}">{"".join(_rect(r[1], r[0]) for r in rows)}</svg></a>'
@@ -167,16 +167,18 @@ def build(project: Path, truth: Path, out: Path, ignore: list[str] | None = None
     r = tp / (tp + miss) if tp + miss else 0.0
     f1 = 2 * p * r / (p + r) if p + r else 0.0
     title = html.escape(f"{project.name} ({', '.join(project_classes.values())})")
+    image_count = f"{len(data)} {'image' if len(data) == 1 else 'images'}"
     page = (
-        f'<!DOCTYPE html><html lang="vi"><meta charset="utf-8"><meta name="viewport" content="width=device-width">'
-        f"<title>{title}</title><style>{CSS}</style><body><header><h1>{title}, {len(data)} ảnh</h1>"
-        f"<p>Precision {p:.2f}, recall {r:.2f}, F1 {f1:.2f} (IoU ≥ 0,5). "
-        f"Số dưới ảnh cắt là score SAM3. Bấm ảnh lớn để mở ảnh gốc.</p>"
-        f'{checks}<select id="view"><option value="all">Tất cả ảnh</option><option value="fp">Ảnh có box sai</option>'
-        f'<option value="miss">Ảnh có bỏ sót</option><option value="tp">Ảnh có box đúng</option>'
-        f'<option value="none">Ảnh không có gì</option></select>'
-        f'<select id="order"><option value="fp">Nhiều box sai trước</option>'
-        f'<option value="miss">Nhiều bỏ sót trước</option><option value="name">Theo tên</option></select>'
+        f'<!DOCTYPE html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">'
+        f"<title>{title}</title><style>{CSS}</style><body><header><h1>{title}, {image_count}</h1>"
+        f"<p>Precision {p:.2f}, recall {r:.2f}, F1 {f1:.2f} (IoU threshold 0.5). "
+        f"Crop captions show SAM3 scores when available. Click a large image to open the original.</p>"
+        f'{checks}<select id="view"><option value="all">All images</option>'
+        f'<option value="fp">Images with wrong boxes</option>'
+        f'<option value="miss">Images with missed boxes</option><option value="tp">Images with correct boxes</option>'
+        f'<option value="none">Images without boxes</option></select>'
+        f'<select id="order"><option value="fp">Most wrong boxes first</option>'
+        f'<option value="miss">Most missed boxes first</option><option value="name">By name</option></select>'
         f'<span id="n"></span></header><main>{"".join(arts)}</main><script>{JS}</script></body></html>'
     )
     (out / "index.html").write_text(page, encoding="utf-8")

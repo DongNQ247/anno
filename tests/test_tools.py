@@ -130,9 +130,15 @@ def test_visualize_totals_match_score_and_has_no_fixed_paths(tmp_path):
     assert proc.returncode == 0, proc.stderr
 
     page = (out_dir / "index.html").read_text(encoding="utf-8")
+    assert '<html lang="en">' in page
+    assert all(char.isascii() for char in page if char.isalpha())
+    assert "2 images</h1>" in page
+    assert "IoU threshold 0.5" in page
+    assert "1 correct box, 1 wrong box, 1 ignored box, 1 missed box" in page
+    assert 'title="Open original image"' in page
     result = score.evaluate(proj, truth, ignore=["unsure"])
     expected = {k: sum(row[k] for row in result["classes"]) for k in ("tp", "fp", "ign", "miss")}
-    labels = {"tp": "Đúng", "fp": "Sai", "ign": "Trùng bỏ qua", "miss": "Bỏ sót"}
+    labels = {"tp": "Correct", "fp": "Wrong", "ign": "Ignored", "miss": "Missed"}
     for key, text in labels.items():
         match = re.search(rf"{re.escape(text)} \((\d+)\)", page)
         assert match is not None, f"missing counter for {text}"
@@ -153,9 +159,9 @@ def test_visualize_quotes_special_filenames_in_urls(tmp_path):
     out_dir = tmp_path / "viz"
     for folder in (proj / "datasets/images", proj / "datasets/labels", truth / "labels"):
         folder.mkdir(parents=True)
-    (proj / "datasets/data.yaml").write_text("names: [pothole]\n", encoding="utf-8")
-    (truth / "data.yaml").write_text("names: [pothole]\n", encoding="utf-8")
-    names = ("road #1.jpg", "a b%c.jpg")
+    (proj / "datasets/data.yaml").write_text("names: [ổ gà]\n", encoding="utf-8")
+    (truth / "data.yaml").write_text("names: [ổ gà]\n", encoding="utf-8")
+    names = ("road #1.jpg", "ảnh đường%c.jpg")
     for name in names:
         Image.new("RGB", (200, 100), "gray").save(proj / "datasets/images" / name)
         stem = Path(name).stem
@@ -171,6 +177,9 @@ def test_visualize_quotes_special_filenames_in_urls(tmp_path):
     assert proc.returncode == 0, proc.stderr
 
     page = (out_dir / "index.html").read_text(encoding="utf-8")
+    assert "<h2>ảnh đường%c<span>" in page
+    assert 'alt="ảnh đường%c"' in page
+    assert "<br>ổ gà</figcaption>" in page
     urls = re.findall(r'(?:src|href)="([^"]+)"', page)
     assert len(urls) == 6  # 2 full originals + 2 resized images + 2 crops
     for raw_url in urls:
@@ -178,4 +187,4 @@ def test_visualize_quotes_special_filenames_in_urls(tmp_path):
         assert "#" not in raw_url and " " not in raw_url
         assert (out_dir / decoded).resolve().is_file(), f"broken URL {raw_url!r} -> {decoded!r}"
     assert "road%20%231.jpg" in page
-    assert "a%20b%25c.jpg" in page
+    assert "%E1%BA%A3nh%20%C4%91%C6%B0%E1%BB%9Dng%25c.jpg" in page

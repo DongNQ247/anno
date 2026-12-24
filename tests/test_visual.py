@@ -23,11 +23,19 @@ def test_visual_renders_masks_optional_boxes_counts_and_quoted_urls(project):
     assert visual.build(project, ["pothole", "manhole cover"]) == 0
     page = (project.visual / "index.html").read_text(encoding="utf-8")
 
+    assert '<html lang="en">' in page
+    assert all(char.isascii() for char in page if char.isalpha())
+    assert "2 images</h1>" in page
+    assert "2 masks, 0 boxes" in page
+    assert "No objects" in page
+    assert 'title="Open original image"' in page
+
     # Controls for masks, boxes, each class, and with/without objects filter.
     assert 'value="mask"' in page and 'value="box"' in page
     assert "pothole (1)" in page and "manhole cover (1)" in page
-    assert "2 ảnh" in page
     assert 'value="with"' in page and 'value="without"' in page
+    assert "Show masks" in page and "Show boxes" in page
+    assert "Images with objects" in page and "Images without objects" in page
     assert "<polygon" in page and "<rect" not in page
     assert 'data-any="2"' in page and 'data-any="0"' in page
 
@@ -45,6 +53,21 @@ def test_visual_renders_masks_optional_boxes_counts_and_quoted_urls(project):
     assert visual.build(project, ["pothole", "manhole cover"]) == 0
     page2 = (project.visual / "index.html").read_text(encoding="utf-8")
     assert "<rect" in page2
+    assert "2 masks, 1 box" in page2
+
+
+def test_visual_preserves_vietnamese_names(project):
+    classes = ["ổ gà"]
+    claim_classes(project, classes)
+    Image.new("RGB", (100, 100), "gray").save(project.images / "ảnh đường.jpg")
+    (project.masks / "ảnh đường.txt").write_text("0 0.1 0.2 0.3 0.2 0.3 0.6\n", encoding="utf-8")
+
+    assert visual.build(project, classes) == 0
+    page = (project.visual / "index.html").read_text(encoding="utf-8")
+    assert "ổ gà (1)</label>" in page
+    assert "<h2>ảnh đường.jpg<span>1 mask, 0 boxes</span>" in page
+    assert 'alt="ảnh đường"' in page
+    assert "1 image</h1>" in page
 
 
 def test_visual_without_masks_says_run_anno_mask(project):
